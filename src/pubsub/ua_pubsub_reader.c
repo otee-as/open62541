@@ -458,6 +458,10 @@ static void
 UA_DataSetReader_handleMessageReceiveTimeout(UA_PubSubManager *psm,
                                              UA_DataSetReader *dsr);
 
+static void
+UA_DataSetReader_applyStateToTargets(UA_PubSubManager *psm, UA_DataSetReader *dsr,
+                                     UA_StatusCode bad);
+
 UA_StatusCode
 UA_DataSetReader_setPubSubState(UA_PubSubManager *psm, UA_DataSetReader *dsr,
                                 UA_PubSubState targetState, UA_StatusCode errorReason) {
@@ -539,6 +543,20 @@ UA_DataSetReader_setPubSubState(UA_PubSubManager *psm, UA_DataSetReader *dsr,
                      UA_TIMERPOLICY_CURRENTTIME, &dsr->msgRcvTimeoutTimerId);
     }
 
+    /* OTee: leaving the expecting states, the targets take Table 80's
+     * no-message values once, and the SequenceNumber window restarts, so a
+     * Publisher that restarted from 0 is not ignored as old (§7.2.3). */
+    const UA_Boolean wasExpecting =
+        (oldState == UA_PUBSUBSTATE_OPERATIONAL ||
+         oldState == UA_PUBSUBSTATE_PREOPERATIONAL ||
+         oldState == UA_PUBSUBSTATE_ERROR);
+    if(wasExpecting && !expecting && dsr->head.state != oldState) {
+        dsr->hasSequenceNumber = false;
+        UA_DataSetReader_applyStateToTargets(psm, dsr,
+            (dsr->head.state == UA_PUBSUBSTATE_ERROR) ?
+            UA_STATUSCODE_BADNOCOMMUNICATION : UA_STATUSCODE_BADOUTOFSERVICE);
+    }
+
  finalize_state_machine:
 
     /* No state change has happened */
@@ -602,6 +620,143 @@ UA_DataSetReader_handleMessageReceiveTimeout(UA_PubSubManager *psm,
     unlockServer(psm->sc.server);
 }
 
+/* OTee: the Part 14 §7.2.3 window. (received - 1 - last) mod 2^16 below 2^14
+ * is new, and the value is how many were lost; from 2^14 on it is old,
+ * repeated or invalid, and ignored. A keep-alive carries the next expected
+ * number (§7.2.4.5.8), so after it the last processed is one less. Three
+ * consecutive old numbers are a Publisher that restarted, and are followed. */
+static UA_Boolean
+UA_DataSetReader_isNew(UA_DataSetReader *dsr, const UA_DataSetMessage *msg) {
+    if(!msg->header.dataSetMessageSequenceNrEnabled)
+        return true; /* every message is new without a SequenceNumber */
+    const UA_UInt16 seq = msg->header.dataSetMessageSequenceNr;
+    UA_UInt16 d = (UA_UInt16)(seq - 1 - dsr->lastSequenceNumber);
+    if(dsr->hasSequenceNumber && d >= 16384) {
+        const UA_Boolean follows = dsr->ignoredInARow > 0 &&
+            seq == (UA_UInt16)(dsr->lastIgnored + 1);
+        dsr->ignoredInARow = follows ? (UA_Byte)(dsr->ignoredInARow + 1) : 1;
+        dsr->lastIgnored = seq;
+        if(dsr->ignoredInARow < 3) {
+            dsr->counters.ignoredMessages++;
+            return false;
+        }
+        d = 0; /* the restart itself loses nothing */
+    }
+    if(dsr->hasSequenceNumber && d < 16384)
+        dsr->counters.lostMessages += d;
+    dsr->ignoredInARow = 0;
+    dsr->lastSequenceNumber =
+        (msg->header.dataSetMessageType == UA_DATASETMESSAGE_KEEPALIVE) ?
+        (UA_UInt16)(seq - 1) : seq;
+    dsr->hasSequenceNumber = true;
+    return true;
+}
+
+/* OTee: whether the server stores @p id's value. A callback Variable's value
+ * and status belong to the application, which a write would only re-trigger. */
+static UA_Boolean
+UA_DataSetReader_targetStored(UA_Server *server, const UA_NodeId *id) {
+    const UA_Node *node = UA_NODESTORE_GET(server, id);
+    if(!node)
+        return false;
+    UA_Boolean stored = node->head.nodeClass == UA_NODECLASS_VARIABLE &&
+        node->variableNode.valueSourceType != UA_VALUESOURCETYPE_CALLBACK;
+    UA_NODESTORE_RELEASE(server, node);
+    return stored;
+}
+
+/* OTee: what a target holds when its value is not usable, per Part 14
+ * Table 80 and the target's OverrideValueHandling. False when nothing is to
+ * be written: holding the last value of a target the server does not store. */
+static UA_Boolean
+UA_DataSetReader_targetStatus(UA_PubSubManager *psm, const UA_FieldTargetDataType *tv,
+                              UA_StatusCode bad, UA_DataValue *out) {
+    UA_DataValue_clear(out);
+    if(tv->overrideValueHandling != UA_OVERRIDEVALUEHANDLING_OVERRIDEVALUE &&
+       !UA_DataSetReader_targetStored(psm->sc.server, &tv->targetNodeId))
+        return false;
+    switch(tv->overrideValueHandling) {
+    case UA_OVERRIDEVALUEHANDLING_OVERRIDEVALUE:
+        UA_Variant_copy(&tv->overrideValue, &out->value);
+        out->status = UA_STATUSCODE_GOODLOCALOVERRIDE;
+        break;
+    case UA_OVERRIDEVALUEHANDLING_LASTUSABLEVALUE:
+    default: {
+        /* Disabled is Null under the Bad status; a non-nullable type refuses Null
+         * (Part 4 §7.11.5) and keeps its last value instead. */
+        UA_ReadValueId rvi;
+        UA_ReadValueId_init(&rvi);
+        rvi.nodeId = tv->targetNodeId;
+        rvi.attributeId = UA_ATTRIBUTEID_VALUE;
+        UA_DataValue last = readWithSession(psm->sc.server, &psm->sc.server->adminSession,
+                                            &rvi, UA_TIMESTAMPSTORETURN_NEITHER);
+        /* Nullable as Part 4 §7.11.5 has it: not numeric, Boolean, StatusCode or enum */
+        const UA_DataType *t = last.value.type;
+        const UA_Boolean nullable = t && !UA_DataType_isNumeric(t) &&
+            t->typeKind != UA_DATATYPEKIND_BOOLEAN && t->typeKind != UA_DATATYPEKIND_STATUSCODE &&
+            t->typeKind != UA_DATATYPEKIND_ENUM;
+        if(tv->overrideValueHandling == UA_OVERRIDEVALUEHANDLING_LASTUSABLEVALUE || !nullable) {
+            out->value = last.value;
+            UA_Variant_init(&last.value);
+        }
+        UA_DataValue_clear(&last);
+        out->status = (tv->overrideValueHandling ==
+                       UA_OVERRIDEVALUEHANDLING_LASTUSABLEVALUE)
+            ? UA_STATUSCODE_UNCERTAINLASTUSABLEVALUE : bad;
+        break;
+    }
+    }
+    out->hasValue = (out->value.type != NULL);
+    out->hasStatus = true;
+    return true;
+}
+
+/* OTee: a field that arrives Bad, mapped per Part 14 Table 80. Variant encoding
+ * sends a Bad field as a StatusCode in place of the value (Table 162). */
+static void
+UA_DataSetReader_overrideField(UA_PubSubManager *psm, UA_DataSetReader *dsr,
+                               const UA_FieldTargetDataType *tv, size_t index,
+                               UA_DataValue *field) {
+    const UA_DataSetMetaDataType *md = &dsr->config.dataSetMetaData;
+    const UA_Byte statusCodeType =
+        (UA_Byte)UA_TYPES[UA_TYPES_STATUSCODE].typeId.identifier.numeric;
+    if(!field->hasStatus && index < md->fieldsSize &&
+       md->fields[index].builtInType != statusCodeType &&
+       UA_Variant_hasScalarType(&field->value, &UA_TYPES[UA_TYPES_STATUSCODE])) {
+        field->status = *(UA_StatusCode *)field->value.data;
+        field->hasStatus = true;
+        UA_Variant_clear(&field->value);
+        field->hasValue = false;
+    }
+    if(!field->hasStatus || !UA_StatusCode_isBad(field->status))
+        return;
+    (void)UA_DataSetReader_targetStatus(psm, tv, field->status, field);
+}
+
+/* OTee: Table 80's "no message received" rows, applied once on entering
+ * Error (Bad_NoCommunication) or Disabled / Paused (Bad_OutOfService). */
+static void
+UA_DataSetReader_applyStateToTargets(UA_PubSubManager *psm, UA_DataSetReader *dsr,
+                                     UA_StatusCode bad) {
+    UA_TargetVariablesDataType *tvs = &dsr->config.subscribedDataSet.target;
+    for(size_t i = 0; i < tvs->targetVariablesSize; i++) {
+        const UA_FieldTargetDataType *tv = &tvs->targetVariables[i];
+        UA_DataValue v;
+        UA_DataValue_init(&v);
+        if(!UA_DataSetReader_targetStatus(psm, tv, bad, &v))
+            continue;
+        UA_WriteValue wv;
+        UA_WriteValue_init(&wv);
+        wv.attributeId = tv->attributeId;
+        wv.indexRange = tv->receiverIndexRange;
+        wv.nodeId = tv->targetNodeId;
+        wv.value = v;
+        UA_StatusCode res = UA_STATUSCODE_GOOD;
+        Operation_Write(psm->sc.server, &psm->sc.server->adminSession, &wv, &res);
+        UA_DataValue_clear(&v);
+    }
+}
+
 void
 UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
                          UA_DataSetMessage *msg) {
@@ -609,6 +764,18 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
         return;
 
     UA_LOG_DEBUG_PUBSUB(psm->logging, dsr, "Received a network message");
+
+    if(!msg->header.dataSetMessageValid) {
+        dsr->counters.failedMessages++;
+        UA_LOG_INFO_PUBSUB(psm->logging, dsr,
+                           "DataSetMessage is discarded: message is not valid");
+        return;
+    }
+
+    /* OTee: only a new message moves the state or restarts the timeout
+     * (Part 14 §6.2.9.6); an old or repeated one is ignored (§7.2.3). */
+    if(!UA_DataSetReader_isNew(dsr, msg))
+        return;
 
     /* Received a (first) message for the Reader.
      * Transition from PreOperational to Operational. */
@@ -641,22 +808,7 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
         return;
     }
 
-    if(!msg->header.dataSetMessageValid) {
-        UA_LOG_INFO_PUBSUB(psm->logging, dsr,
-                           "DataSetMessage is discarded: message is not valid");
-        return;
-    }
-
     /* TODO: Check ConfigurationVersion */
-    /* if(msg->header.configVersionMajorVersionEnabled) {
-     *     if(msg->header.configVersionMajorVersion !=
-     *            dsr->config.dataSetMetaData.configurationVersion.majorVersion) {
-     *         UA_LOG_WARNING(psm->logging, UA_LOGCATEGORY_SERVER,
-     *                        "DataSetMessage is discarded: ConfigurationVersion "
-     *                        "MajorVersion does not match");
-     *         return;
-     *     }
-     * } */
 
     /* OTee: DeltaFrames are applied as well as KeyFrames.
      *
@@ -668,12 +820,13 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
      * update between key frames — quietly, since a dropped DataSetMessage is
      * indistinguishable from a lost datagram. */
     if(msg->header.dataSetMessageType != UA_DATASETMESSAGE_DATAKEYFRAME &&
-       msg->header.dataSetMessageType != UA_DATASETMESSAGE_DATADELTAFRAME) {
+       msg->header.dataSetMessageType != UA_DATASETMESSAGE_DATADELTAFRAME &&
+       msg->header.dataSetMessageType != UA_DATASETMESSAGE_KEEPALIVE) {
+        dsr->counters.failedMessages++;
         UA_LOG_WARNING_PUBSUB(psm->logging, dsr,
                               "DataSetMessage is discarded: unsupported message type");
         return;
     }
-
     /* Configure / Update the timeout callback */
     if(dsr->config.messageReceiveTimeout > 0.0) {
         UA_EventLoop *el = psm->sc.server->config.eventLoop;
@@ -689,9 +842,18 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
         }
     }
 
-    /* Received a heartbeat with no fields */
-    if(msg->fieldCount == 0)
+    /* A keep-alive says the Publisher is alive and has nothing new */
+    if(msg->header.dataSetMessageType == UA_DATASETMESSAGE_KEEPALIVE) {
+        dsr->counters.receivedMessages++;
+        dsr->counters.keepAliveMessages++;
         return;
+    }
+
+    /* Received a heartbeat with no fields */
+    if(msg->fieldCount == 0) {
+        dsr->counters.receivedMessages++;
+        return;
+    }
 
     /* Check whether the field count matches the configuration.
      *
@@ -702,11 +864,13 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
     UA_TargetVariablesDataType *tvs = &dsr->config.subscribedDataSet.target;
     if(msg->header.dataSetMessageType == UA_DATASETMESSAGE_DATAKEYFRAME &&
        tvs->targetVariablesSize != msg->fieldCount) {
+        dsr->counters.failedMessages++;
         UA_LOG_WARNING_PUBSUB(psm->logging, dsr,
                               "Number of fields does not match the "
                               "TargetVariables configuration");
         return;
     }
+    dsr->counters.receivedMessages++; /* counted once it is known to be usable */
 
     /* Write the message fields. RT has the external data value configured. */
     const UA_Boolean isDelta =
@@ -734,7 +898,9 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
             tv = &tvs->targetVariables[i];
             field = &msg->data.keyFrameFields[i];
         }
-        if(!field->hasValue)
+        UA_DataSetReader_overrideField(psm, dsr, tv, (size_t)(tv - tvs->targetVariables),
+                                       field);
+        if(!field->hasValue && !field->hasStatus)
             continue;
 
         /* Write via the Write-Service */
@@ -808,6 +974,22 @@ UA_Server_getDataSetReaderState(UA_Server *server, const UA_NodeId dsrId,
     if(dsr) {
         res = UA_STATUSCODE_GOOD;
         *state = dsr->head.state;
+    }
+    unlockServer(server);
+    return res;
+}
+
+UA_StatusCode
+UA_Server_getDataSetReaderCounters(UA_Server *server, const UA_NodeId dsrId,
+                                   UA_DataSetReaderCounters *counters) {
+    if(!server || !counters)
+        return UA_STATUSCODE_BADINVALIDARGUMENT;
+    lockServer(server);
+    UA_DataSetReader *dsr = UA_DataSetReader_find(getPSM(server), dsrId);
+    UA_StatusCode res = UA_STATUSCODE_BADNOTFOUND;
+    if(dsr) {
+        res = UA_STATUSCODE_GOOD;
+        *counters = dsr->counters;
     }
     unlockServer(server);
     return res;

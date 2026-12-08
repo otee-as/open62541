@@ -340,6 +340,7 @@ UA_WriterGroupConfig_copy(const UA_WriterGroupConfig *src,
     res |= UA_ExtensionObject_copy(&src->messageSettings, &dst->messageSettings);
     res |= UA_KeyValueMap_copy(&src->groupProperties, &dst->groupProperties);
     res |= UA_String_copy(&src->securityGroupId, &dst->securityGroupId);
+    res |= UA_String_copy(&src->headerLayoutUri, &dst->headerLayoutUri);
     if(res != UA_STATUSCODE_GOOD)
         UA_WriterGroupConfig_clear(dst);
     return res;
@@ -407,6 +408,7 @@ UA_WriterGroupConfig_clear(UA_WriterGroupConfig *writerGroupConfig) {
     UA_ExtensionObject_clear(&writerGroupConfig->messageSettings);
     UA_KeyValueMap_clear(&writerGroupConfig->groupProperties);
     UA_String_clear(&writerGroupConfig->securityGroupId);
+    UA_String_clear(&writerGroupConfig->headerLayoutUri);
     memset(writerGroupConfig, 0, sizeof(UA_WriterGroupConfig));
 }
 
@@ -848,6 +850,18 @@ sendNetworkMessageBinary(UA_PubSubManager *psm, UA_PubSubConnection *connection,
         msgSize += sp->getSignatureSize(sp, sp->policyContext);
     }
 
+    /* OTee: §6.2.5.5 leaves an oversize message to the mapping; UADP chunking is
+     * not implemented, so it is refused, not fragmented by IP. */
+    if(wg->config.maxNetworkMessageSize > 0 &&
+       msgSize > wg->config.maxNetworkMessageSize) {
+        UA_LOG_ERROR_PUBSUB(psm->logging, wg,
+                            "NetworkMessage of %u bytes exceeds "
+                            "MaxNetworkMessageSize %u",
+                            (unsigned)msgSize,
+                            (unsigned)wg->config.maxNetworkMessageSize);
+        return UA_STATUSCODE_BADENCODINGLIMITSEXCEEDED;
+    }
+
     UA_ConnectionManager *cm = connection->cm;
     if(!cm)
         return UA_STATUSCODE_BADINTERNALERROR;
@@ -974,6 +988,29 @@ UA_WriterGroup_publishCallback(UA_PubSubManager *psm, UA_WriterGroup *wg) {
             UA_DataSetWriter_setPubSubState(psm, dsw, UA_PUBSUBSTATE_ERROR);
             continue;
         }
+
+        /* OTee: a delta frame with no change is not sent (Part 14 §6.2.4.3);
+         * once KeepAliveTime passes without a message a keep-alive goes instead
+         * (§6.2.6.3). Neither uses up a SequenceNumber: the keep-alive carries
+         * the next expected one (§7.2.4.5.8). */
+        UA_DateTime nowM = el->dateTime_nowMonotonic(el);
+        UA_DataSetMessage *m = &dsmStore[dsmCount];
+        if(m->header.dataSetMessageType == UA_DATASETMESSAGE_DATADELTAFRAME &&
+           m->fieldCount == 0) {
+            /* §6.2.6.3: KeepAliveTime is at least the PublishingInterval, so 0 is that */
+            UA_Double halfInterval = wg->config.publishingInterval / 2.0;
+            UA_Double kat = (wg->config.keepAliveTime > 0.0) ?
+                wg->config.keepAliveTime : wg->config.publishingInterval;
+            UA_Boolean due =
+                (UA_Double)(nowM - dsw->lastSent) / UA_DATETIME_MSEC + halfInterval >= kat;
+            UA_free(m->data.deltaFrameFields); /* empty: fieldCount is 0 */
+            m->data.deltaFrameFields = NULL;
+            dsw->actualDataSetMessageSequenceCount--;
+            if(!due)
+                continue;
+            m->header.dataSetMessageType = UA_DATASETMESSAGE_KEEPALIVE;
+        }
+        dsw->lastSent = nowM;
 
         /* There is no promoted field -> send right away */
         if(pds && pds->promotedFieldsCount > 0) {

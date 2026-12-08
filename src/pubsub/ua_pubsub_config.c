@@ -355,6 +355,8 @@ createWriterGroup(UA_PubSubManager *psm,
     config.writerGroupId =         writerGroupParameters->writerGroupId;
     config.publishingInterval =    writerGroupParameters->publishingInterval;
     config.keepAliveTime =         writerGroupParameters->keepAliveTime;
+    config.maxNetworkMessageSize = writerGroupParameters->maxNetworkMessageSize;
+    config.headerLayoutUri =       writerGroupParameters->headerLayoutUri;
     config.priority =              writerGroupParameters->priority;
     config.securityMode =          writerGroupParameters->securityMode;
     config.transportSettings =     writerGroupParameters->transportSettings;
@@ -873,6 +875,8 @@ generateWriterGroupDataType(const UA_WriterGroup *src,
     dst->writerGroupId = src->config.writerGroupId;
     dst->publishingInterval = src->config.publishingInterval;
     dst->keepAliveTime = src->config.keepAliveTime;
+    dst->maxNetworkMessageSize = src->config.maxNetworkMessageSize;
+    UA_String_copy(&src->config.headerLayoutUri, &dst->headerLayoutUri);
     dst->priority = src->config.priority;
     dst->securityMode = src->config.securityMode;
 

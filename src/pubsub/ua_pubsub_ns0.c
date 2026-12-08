@@ -1732,6 +1732,14 @@ addWriterGroupRepresentation(UA_Server *server, UA_WriterGroup *writerGroup) {
     writeValueAttribute(server, priorityNode, &value);
     UA_Variant_setScalar(&value, &writerGroup->config.writerGroupId, &UA_TYPES[UA_TYPES_UINT16]);
     writeValueAttribute(server, writerGroupIdNode, &value);
+    /* OTee: HeaderLayoutUri is a Mandatory Property (Part 14 §9.1.6.1) */
+    UA_NodeId headerLayoutNode =
+        findSingleChildNode(server, UA_QUALIFIEDNAME(0, "HeaderLayoutUri"),
+                            UA_NS0ID(HASPROPERTY), writerGroup->head.identifier);
+    if(!UA_NodeId_isNull(&headerLayoutNode)) {
+        UA_Variant_setScalar(&value, &writerGroup->config.headerLayoutUri, &UA_TYPES[UA_TYPES_STRING]);
+        writeValueAttribute(server, headerLayoutNode, &value);
+    }
 
     object_attr.displayName = UA_LOCALIZEDTEXT("", "MessageSettings");
     retVal |= addNode(server, UA_NODECLASS_OBJECT, UA_NODEID_NUMERIC(1, 0),

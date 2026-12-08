@@ -248,6 +248,7 @@ typedef struct UA_PubSubConnection {
     LIST_HEAD(, UA_ReaderGroup) readerGroups;
 
     UA_DateTime silenceErrorUntil; /* Avoid generating too many logs */
+    UA_UInt64 unmatchedMessages; /* OTee: buffers no ReaderGroup processed */
 
     UA_Boolean deleteFlag; /* To be deleted - in addition to the PubSubState */
     UA_DelayedCallback dc; /* For delayed freeing */
@@ -292,6 +293,7 @@ typedef struct UA_DataSetWriter {
     UA_DataSetWriterSample *lastSamples;
 
     UA_UInt16 actualDataSetMessageSequenceCount;
+    UA_DateTime lastSent; /* OTee: monotonic, for KeepAliveTime */
     UA_Boolean configurationFrozen;
     UA_UInt64 pubSubStateTimerId;
 } UA_DataSetWriter;
@@ -435,6 +437,14 @@ struct UA_DataSetReader {
 
     /* MessageReceiveTimeout handling */
     UA_UInt64 msgRcvTimeoutTimerId;
+
+    /* OTee: counted where messages are decoded; the last processed
+     * SequenceNumber for the Part 14 §7.2.3 window */
+    UA_DataSetReaderCounters counters;
+    UA_UInt16 lastSequenceNumber;
+    UA_Boolean hasSequenceNumber;
+    UA_Byte ignoredInARow; /* consecutive old numbers: a restarted Publisher */
+    UA_UInt16 lastIgnored;
 };
 
 UA_DataSetReader *

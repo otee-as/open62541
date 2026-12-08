@@ -483,7 +483,8 @@ UA_PubSubDataSetWriter_generateDeltaFrameMessage(UA_PubSubManager *psm,
     if(!deltaFields)
         return UA_STATUSCODE_BADOUTOFMEMORY;
 
-    dsm->fieldCount = counter;
+    /* OTee: fieldCount is the changed fields counted above. Upstream overwrote
+     * it with every field, padding each delta frame with zeroed index-0 entries. */
     dsm->data.deltaFrameFields = deltaFields;
 
     size_t currentDeltaField = 0;
@@ -713,8 +714,10 @@ UA_DataSetWriter_generateDataSetMessage(UA_PubSubManager *psm,
         /* The standard defines: if a PDS contains only one fields no delta messages
          * should be generated because they need more memory than a keyframe with 1
          * field. */
+        /* OTee: a key frame every KeyFrameCount messages, so KeyFrameCount - 1
+         * delta frames between (Part 14 §6.2.4.3). Upstream sent one more. */
         if(pds->fieldSize > 1 && dsw->deltaFrameCounter > 0 &&
-           dsw->deltaFrameCounter <= dsw->config.keyFrameCount) {
+           dsw->deltaFrameCounter < dsw->config.keyFrameCount) {
             UA_PubSubDataSetWriter_generateDeltaFrameMessage(psm, dataSetMessage, dsw);
             dsw->deltaFrameCounter++;
             return UA_STATUSCODE_GOOD;

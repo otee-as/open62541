@@ -279,6 +279,7 @@ UA_PubSubConnection_process(UA_PubSubManager *psm, UA_PubSubConnection *c,
 
  finish:
     if(!processed) {
+        c->unmatchedMessages++;
         UA_DateTime nowM = UA_DateTime_nowMonotonic();
         if(c->silenceErrorUntil < nowM) {
             UA_LOG_WARNING_PUBSUB(psm->logging, c,
@@ -841,6 +842,23 @@ UA_Server_getPubSubConnectionConfig(UA_Server *server, const UA_NodeId connectio
     UA_PubSubConnection *c = UA_PubSubConnection_find(getPSM(server), connection);
     UA_StatusCode res = (c) ?
         UA_PubSubConnectionConfig_copy(&c->config, config) : UA_STATUSCODE_BADNOTFOUND;
+    unlockServer(server);
+    return res;
+}
+
+UA_StatusCode
+UA_Server_getPubSubConnectionUnmatchedMessages(UA_Server *server,
+                                               const UA_NodeId connection,
+                                               UA_UInt64 *count) {
+    if(!server || !count)
+        return UA_STATUSCODE_BADINVALIDARGUMENT;
+    lockServer(server);
+    UA_PubSubConnection *c = UA_PubSubConnection_find(getPSM(server), connection);
+    UA_StatusCode res = UA_STATUSCODE_BADNOTFOUND;
+    if(c) {
+        res = UA_STATUSCODE_GOOD;
+        *count = c->unmatchedMessages;
+    }
     unlockServer(server);
     return res;
 }
