@@ -397,6 +397,13 @@ UA_Server_getPubSubConnectionConfig(UA_Server *server,
                                     const UA_NodeId connectionId,
                                     UA_PubSubConnectionConfig *config);
 
+/* OTee: received buffers no ReaderGroup processed -- another Publisher,
+ * WriterGroup or DataSetWriter, or a message that failed to decode */
+UA_StatusCode UA_EXPORT UA_THREADSAFE
+UA_Server_getPubSubConnectionUnmatchedMessages(UA_Server *server,
+                                               const UA_NodeId connectionId,
+                                               UA_UInt64 *count);
+
 /* The PubSubConnection must be disabled to update the config */
 UA_EXPORT UA_StatusCode UA_THREADSAFE
 UA_Server_updatePubSubConnectionConfig(UA_Server *server,
@@ -573,6 +580,8 @@ typedef struct {
     UA_ExtensionObject messageSettings;
     UA_KeyValueMap groupProperties;
     UA_PubSubEncodingType encodingMimeType;
+    UA_UInt32 maxNetworkMessageSize; /* OTee: 0 is no limit (Part 14 §6.2.5.5) */
+    UA_String headerLayoutUri; /* OTee: the Annex A layout the group follows, or empty (§6.2.6.6) */
 
     /* non std. config parameter. maximum count of embedded DataSetMessage in
      * one NetworkMessage */
@@ -807,6 +816,21 @@ UA_Server_getDataSetReaderConfig(UA_Server *server, const UA_NodeId dsrId,
 UA_EXPORT UA_StatusCode UA_THREADSAFE
 UA_Server_getDataSetReaderState(UA_Server *server, const UA_NodeId dsrId,
                                 UA_PubSubState *state);
+
+/* OTee: what a DataSetReader made of the DataSetMessages addressed to it,
+ * counted where they are decoded. A message from a Publisher no reader
+ * matches never reaches one; its PubSubConnection counts those. */
+typedef struct {
+    UA_UInt64 receivedMessages;  /* new, usable DataSetMessages, keep-alives included */
+    UA_UInt64 keepAliveMessages; /* of which keep-alives (Part 14 §7.2.4.5.8) */
+    UA_UInt64 lostMessages;      /* SequenceNumbers skipped (§7.2.3) */
+    UA_UInt64 ignoredMessages;   /* old, repeated or out-of-window SequenceNumber */
+    UA_UInt64 failedMessages;    /* invalid, unsupported or not matching the DataSet */
+} UA_DataSetReaderCounters;
+
+UA_EXPORT UA_StatusCode UA_THREADSAFE
+UA_Server_getDataSetReaderCounters(UA_Server *server, const UA_NodeId dsrId,
+                                   UA_DataSetReaderCounters *counters);
 
 UA_EXPORT UA_StatusCode UA_THREADSAFE
 UA_Server_addDataSetReader(UA_Server *server, UA_NodeId readerGroupId,

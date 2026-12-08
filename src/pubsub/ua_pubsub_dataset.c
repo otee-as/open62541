@@ -217,11 +217,56 @@ generateFieldMetaData(UA_PubSubManager *psm, UA_PublishedDataSet *pds,
         fmd->dataSetFieldId = UA_PubSubManager_generateUniqueGuid(psm);
     }
 
-    /* Properties */
+    /* OTee: the published Variable's Properties, MaxArrayLength among them, so a
+     * fixed-layout Subscriber can size the field (Part 14 §6.2.3.2.4). Upstream
+     * left the list empty. */
     fmd->properties = NULL;
     fmd->propertiesSize = 0;
+    UA_NodeId hasProperty = UA_NS0ID(HASPROPERTY);
+    UA_ReferenceTypeSet refTypes;
+    UA_ExpandedNodeId *props = NULL;
+    size_t propsSize = 0;
+    res = referenceTypeIndices(psm->sc.server, &hasProperty, &refTypes, false);
+    if(res == UA_STATUSCODE_GOOD)
+        res = browseRecursive(psm->sc.server, 1, &var->publishParameters.publishedVariable,
+                              UA_BROWSEDIRECTION_FORWARD, &refTypes, UA_NODECLASS_VARIABLE,
+                              false, &propsSize, &props);
+    if(res == UA_STATUSCODE_GOOD && propsSize > 0) {
+        fmd->properties = (UA_KeyValuePair*)
+            UA_Array_new(propsSize, &UA_TYPES[UA_TYPES_KEYVALUEPAIR]);
+        if(!fmd->properties)
+            res = UA_STATUSCODE_BADOUTOFMEMORY;
+    }
+    for(size_t i = 0; res == UA_STATUSCODE_GOOD && i < propsSize; i++) {
+        UA_KeyValuePair *kv = &fmd->properties[fmd->propertiesSize];
+        if(readWithReadValue(psm->sc.server, &props[i].nodeId, UA_ATTRIBUTEID_BROWSENAME,
+                             &kv->key) != UA_STATUSCODE_GOOD ||
+           readWithReadValue(psm->sc.server, &props[i].nodeId, UA_ATTRIBUTEID_VALUE,
+                             &kv->value) != UA_STATUSCODE_GOOD) {
+            UA_KeyValuePair_clear(kv);
+            continue;
+        }
+        fmd->propertiesSize++;
+    }
+    UA_Array_delete(props, propsSize, &UA_TYPES[UA_TYPES_EXPANDEDNODEID]);
+    return res;
+}
 
-    return UA_STATUSCODE_GOOD;
+/* OTee: a new ConfigurationVersion per Part 14 Table 11. A major change sets
+ * both parts; appending a field sets the minor only. VersionTime counts
+ * seconds, so a second change within one second still moves the version. */
+static void
+UA_PublishedDataSet_bumpVersion(UA_PubSubManager *psm, UA_PublishedDataSet *pds,
+                                UA_Boolean major) {
+    UA_EventLoop *el = psm->sc.server->config.eventLoop;
+    UA_ConfigurationVersionDataType *v = &pds->dataSetMetaData.configurationVersion;
+    UA_UInt32 now = UA_PubSubConfigurationVersionTimeDifference(el->dateTime_now(el));
+    UA_UInt32 last = (v->majorVersion > v->minorVersion) ? v->majorVersion : v->minorVersion;
+    if(now <= last)
+        now = last + 1;
+    v->minorVersion = now;
+    if(major)
+        v->majorVersion = now;
 }
 
 UA_DataSetFieldResult
@@ -307,10 +352,8 @@ UA_DataSetField_create(UA_PubSubManager *psm, const UA_NodeId publishedDataSet,
     if(newField->config.field.variable.promotedField)
         currDS->promotedFieldsCount++;
 
-    /* Update major version of parent published data set */
-    UA_EventLoop *el = psm->sc.server->config.eventLoop;
-    currDS->dataSetMetaData.configurationVersion.majorVersion =
-        UA_PubSubConfigurationVersionTimeDifference(el->dateTime_now(el));
+    /* A field is appended, which is a minor change (Part 14 Table 11) */
+    UA_PublishedDataSet_bumpVersion(psm, currDS, false);
 
     result.configurationVersion.majorVersion =
         currDS->dataSetMetaData.configurationVersion.majorVersion;
@@ -373,10 +416,8 @@ UA_DataSetField_remove(UA_PubSubManager *psm, UA_DataSetField *currentField) {
     UA_DataSetField_clear(currentField);
     UA_free(currentField);
 
-    /* Update major version of PublishedDataSet */
-    UA_EventLoop *el = psm->sc.server->config.eventLoop;
-    pds->dataSetMetaData.configurationVersion.majorVersion =
-        UA_PubSubConfigurationVersionTimeDifference(el->dateTime_now(el));
+    /* Removing a field is a major change (Part 14 Table 11) */
+    UA_PublishedDataSet_bumpVersion(psm, pds, true);
 
     result.configurationVersion.majorVersion =
         pds->dataSetMetaData.configurationVersion.majorVersion;
