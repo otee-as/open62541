@@ -381,6 +381,28 @@ UA_DataSetWriter_remove(UA_PubSubManager *psm, UA_DataSetWriter *dsw) {
 /*               PublishValues handling                  */
 /*********************************************************/
 
+/* OTee: a Bad RawData field is sent as its DataType's default value (Part 14
+ * Table 34 (e)); an array keeps its length, so a fixed layout stays fixed. */
+static void
+UA_DataSetWriter_rawDefault(const UA_FieldMetaData *fmd, UA_Variant *v) {
+    const UA_DataType *t = v->type ? v->type :
+        (fmd ? UA_findDataType(&fmd->dataType) : NULL);
+    UA_Boolean array = v->type ? !UA_Variant_isScalar(v) :
+        (fmd && fmd->valueRank >= UA_VALUERANK_ONE_DIMENSION);
+    size_t n = v->type ? v->arrayLength :
+        ((fmd && fmd->arrayDimensionsSize == 1) ? fmd->arrayDimensions[0] : 0);
+    UA_Variant_clear(v);
+    if(!t)
+        return;
+    void *data = array ? UA_Array_new(n, t) : UA_new(t);
+    if(!data)
+        return;
+    if(array)
+        UA_Variant_setArray(v, data, n, t);
+    else
+        UA_Variant_setScalar(v, data, t);
+}
+
 static UA_StatusCode
 UA_PubSubDataSetWriter_generateKeyFrameMessage(UA_PubSubManager *psm,
                                                UA_DataSetMessage *dataSetMessage,
@@ -399,12 +421,25 @@ UA_PubSubDataSetWriter_generateKeyFrameMessage(UA_PubSubManager *psm,
         return UA_STATUSCODE_BADOUTOFMEMORY;
 
     /* Loop over the fields */
+    const UA_Boolean raw =
+        dataSetMessage->header.fieldEncoding == UA_FIELDENCODING_RAWDATA;
+    size_t bad = 0, uncertain = 0;
     size_t counter = 0;
     UA_DataSetField *dsf;
     TAILQ_FOREACH(dsf, &pds->fields, listEntry) {
         /* Sample the value */
         UA_DataValue *dfv = &dataSetMessage->data.keyFrameFields[counter];
         UA_PubSubDataSetField_sampleValue(psm, dsf, dfv);
+
+        /* OTee: RawData has no field status; Table 34 moves it to the header */
+        const UA_StatusCode st = dfv->hasStatus ? dfv->status : UA_STATUSCODE_GOOD;
+        uncertain += UA_StatusCode_isUncertain(st);
+        if(raw && UA_StatusCode_isBad(st)) {
+            bad++;
+            UA_DataSetWriter_rawDefault(counter < pds->dataSetMetaData.fieldsSize ?
+                &pds->dataSetMetaData.fields[counter] : NULL, &dfv->value);
+            dfv->hasValue = true;
+        }
 
         /* Deactivate statuscode? */
         if(((u64)dsw->config.dataSetFieldContentMask &
@@ -431,6 +466,14 @@ UA_PubSubDataSetWriter_generateKeyFrameMessage(UA_PubSubManager *psm,
             UA_DataValue_copy(dfv, &dsw->lastSamples[counter].value);
         }
         counter++;
+    }
+
+    /* Table 34 (d), (e): the header Status is the high 16 bits (Table 162) */
+    if(raw) {
+        const UA_StatusCode h = (bad > 0 && bad == counter) ? UA_STATUSCODE_BAD :
+            (bad > 0) ? UA_STATUSCODE_UNCERTAINSUBNORMAL :
+            (uncertain > 0) ? UA_STATUSCODE_UNCERTAIN : UA_STATUSCODE_GOOD;
+        dataSetMessage->header.status = (UA_UInt16)(h >> 16);
     }
     return UA_STATUSCODE_GOOD;
 }
@@ -719,8 +762,16 @@ UA_DataSetWriter_generateDataSetMessage(UA_PubSubManager *psm,
         if(pds->fieldSize > 1 && dsw->deltaFrameCounter > 0 &&
            dsw->deltaFrameCounter < dsw->config.keyFrameCount) {
             UA_PubSubDataSetWriter_generateDeltaFrameMessage(psm, dataSetMessage, dsw);
-            dsw->deltaFrameCounter++;
-            return UA_STATUSCODE_GOOD;
+            if(dataSetMessage->fieldCount < pds->fieldSize) {
+                dsw->deltaFrameCounter++;
+                return UA_STATUSCODE_GOOD;
+            }
+            /* OTee: every field changed, so the delta frame is the larger one
+             * and a key frame goes instead (Part 14 §7.2.4.5.6) */
+            for(UA_UInt16 i = 0; i < dataSetMessage->fieldCount; i++)
+                UA_DataValue_clear(&dataSetMessage->data.deltaFrameFields[i].value);
+            UA_free(dataSetMessage->data.deltaFrameFields);
+            dataSetMessage->data.deltaFrameFields = NULL;
         }
 
         dsw->deltaFrameCounter = 1;

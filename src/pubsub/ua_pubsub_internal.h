@@ -443,8 +443,10 @@ struct UA_DataSetReader {
     UA_DataSetReaderCounters counters;
     UA_UInt16 lastSequenceNumber;
     UA_Boolean hasSequenceNumber;
-    UA_Byte ignoredInARow; /* consecutive old numbers: a restarted Publisher */
+    UA_DateTime lastAccepted; /* monotonic; the window resets 2 timeouts on */
+    UA_Byte ignoredInARow; /* without a timeout: consecutive old numbers */
     UA_UInt16 lastIgnored;
+    UA_Boolean hasKeyFrame; /* Operational only after one (§6.2.1) */
 };
 
 UA_DataSetReader *

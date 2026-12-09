@@ -461,6 +461,8 @@ UA_DataSetReader_handleMessageReceiveTimeout(UA_PubSubManager *psm,
 static void
 UA_DataSetReader_applyStateToTargets(UA_PubSubManager *psm, UA_DataSetReader *dsr,
                                      UA_StatusCode bad);
+static UA_Boolean
+UA_DataSetReader_targetsTakeStatus(UA_Server *server, const UA_DataSetReader *dsr);
 
 UA_StatusCode
 UA_DataSetReader_setPubSubState(UA_PubSubManager *psm, UA_DataSetReader *dsr,
@@ -507,6 +509,15 @@ UA_DataSetReader_setPubSubState(UA_PubSubManager *psm, UA_DataSetReader *dsr,
             dsr->head.state = UA_PUBSUBSTATE_PAUSED; /* RG is disabled -> paused */
         } else {
             dsr->head.state = rg->head.state; /* RG is enabled -> same state */
+            /* OTee: Operational after the first key frame (Part 14 §6.2.1) */
+            if(dsr->head.state == UA_PUBSUBSTATE_OPERATIONAL && !dsr->hasKeyFrame)
+                dsr->head.state = UA_PUBSUBSTATE_PREOPERATIONAL;
+            /* OTee: Table 80, a Disabled target that takes no StatusCode */
+            if(!UA_DataSetReader_targetsTakeStatus(server, dsr)) {
+                dsr->head.state = UA_PUBSUBSTATE_ERROR;
+                res = UA_STATUSCODE_BADCONFIGURATIONERROR;
+                errorReason = res;
+            }
         }
         break;
 
@@ -544,14 +555,17 @@ UA_DataSetReader_setPubSubState(UA_PubSubManager *psm, UA_DataSetReader *dsr,
     }
 
     /* OTee: leaving the expecting states, the targets take Table 80's
-     * no-message values once, and the SequenceNumber window restarts, so a
-     * Publisher that restarted from 0 is not ignored as old (§7.2.3). */
+     * no-message values once. A disabled reader starts over; Error keeps the
+     * SequenceNumber records, which §7.2.3 discards after 2 timeouts. */
     const UA_Boolean wasExpecting =
         (oldState == UA_PUBSUBSTATE_OPERATIONAL ||
          oldState == UA_PUBSUBSTATE_PREOPERATIONAL ||
          oldState == UA_PUBSUBSTATE_ERROR);
     if(wasExpecting && !expecting && dsr->head.state != oldState) {
-        dsr->hasSequenceNumber = false;
+        if(dsr->head.state != UA_PUBSUBSTATE_ERROR) {
+            dsr->hasSequenceNumber = false;
+            dsr->hasKeyFrame = false;
+        }
         UA_DataSetReader_applyStateToTargets(psm, dsr,
             (dsr->head.state == UA_PUBSUBSTATE_ERROR) ?
             UA_STATUSCODE_BADNOCOMMUNICATION : UA_STATUSCODE_BADOUTOFSERVICE);
@@ -623,25 +637,35 @@ UA_DataSetReader_handleMessageReceiveTimeout(UA_PubSubManager *psm,
 /* OTee: the Part 14 §7.2.3 window. (received - 1 - last) mod 2^16 below 2^14
  * is new, and the value is how many were lost; from 2^14 on it is old,
  * repeated or invalid, and ignored. A keep-alive carries the next expected
- * number (§7.2.4.5.8), so after it the last processed is one less. Three
- * consecutive old numbers are a Publisher that restarted, and are followed. */
+ * number (§7.2.4.5.8), so after it the last processed is one less. The
+ * records are discarded after two MessageReceiveTimeouts with none accepted. */
 static UA_Boolean
-UA_DataSetReader_isNew(UA_DataSetReader *dsr, const UA_DataSetMessage *msg) {
+UA_DataSetReader_isNew(UA_PubSubManager *psm, UA_DataSetReader *dsr,
+                       const UA_DataSetMessage *msg) {
     if(!msg->header.dataSetMessageSequenceNrEnabled)
         return true; /* every message is new without a SequenceNumber */
+    UA_EventLoop *el = psm->sc.server->config.eventLoop;
+    const UA_DateTime now = el->dateTime_nowMonotonic(el);
+    const UA_Double timeout = dsr->config.messageReceiveTimeout;
+    if(timeout > 0.0 &&
+       now - dsr->lastAccepted > (UA_DateTime)(2.0 * timeout * UA_DATETIME_MSEC))
+        dsr->hasSequenceNumber = false;
     const UA_UInt16 seq = msg->header.dataSetMessageSequenceNr;
     UA_UInt16 d = (UA_UInt16)(seq - 1 - dsr->lastSequenceNumber);
     if(dsr->hasSequenceNumber && d >= 16384) {
+        /* shortcut: with no MessageReceiveTimeout there is no 2x timeout, so 3
+         * consecutive old numbers count as a restart; drop when 0 is refused */
         const UA_Boolean follows = dsr->ignoredInARow > 0 &&
             seq == (UA_UInt16)(dsr->lastIgnored + 1);
         dsr->ignoredInARow = follows ? (UA_Byte)(dsr->ignoredInARow + 1) : 1;
         dsr->lastIgnored = seq;
-        if(dsr->ignoredInARow < 3) {
+        if(timeout > 0.0 || dsr->ignoredInARow < 3) {
             dsr->counters.ignoredMessages++;
             return false;
         }
         d = 0; /* the restart itself loses nothing */
     }
+    dsr->lastAccepted = now;
     if(dsr->hasSequenceNumber && d < 16384)
         dsr->counters.lostMessages += d;
     dsr->ignoredInARow = 0;
@@ -663,6 +687,27 @@ UA_DataSetReader_targetStored(UA_Server *server, const UA_NodeId *id) {
         node->variableNode.valueSourceType != UA_VALUESOURCETYPE_CALLBACK;
     UA_NODESTORE_RELEASE(server, node);
     return stored;
+}
+
+/* OTee: false when a Disabled target cannot take a StatusCode; the paragraph
+ * after Part 14 Table 80 makes that a configuration error of the reader. */
+static UA_Boolean
+UA_DataSetReader_targetsTakeStatus(UA_Server *server, const UA_DataSetReader *dsr) {
+    const UA_TargetVariablesDataType *tvs = &dsr->config.subscribedDataSet.target;
+    for(size_t i = 0; i < tvs->targetVariablesSize; i++) {
+        const UA_FieldTargetDataType *tv = &tvs->targetVariables[i];
+        if(tv->overrideValueHandling != UA_OVERRIDEVALUEHANDLING_DISABLED)
+            continue;
+        const UA_Node *node = UA_NODESTORE_GET(server, &tv->targetNodeId);
+        if(!node)
+            continue;
+        const UA_Boolean callback = node->head.nodeClass == UA_NODECLASS_VARIABLE &&
+            node->variableNode.valueSourceType == UA_VALUESOURCETYPE_CALLBACK;
+        UA_NODESTORE_RELEASE(server, node);
+        if(callback)
+            return false;
+    }
+    return true;
 }
 
 /* OTee: what a target holds when its value is not usable, per Part 14
@@ -774,13 +819,23 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
 
     /* OTee: only a new message moves the state or restarts the timeout
      * (Part 14 §6.2.9.6); an old or repeated one is ignored (§7.2.3). */
-    if(!UA_DataSetReader_isNew(dsr, msg))
+    if(!UA_DataSetReader_isNew(psm, dsr, msg))
         return;
 
-    /* Received a (first) message for the Reader.
-     * Transition from PreOperational to Operational. */
-    if(dsr->head.state == UA_PUBSUBSTATE_PREOPERATIONAL)
-        UA_DataSetReader_setPubSubState(psm, dsr, dsr->head.state, UA_STATUSCODE_GOOD);
+    /* OTee: Table 11, a DataSetMessage of another major version is decoded
+     * against the wrong layout, so it is failed before it moves any state */
+    const UA_UInt32 major =
+        dsr->config.dataSetMetaData.configurationVersion.majorVersion;
+    if(msg->header.configVersionMajorVersionEnabled && major != 0 &&
+       msg->header.configVersionMajorVersion != major) {
+        dsr->counters.failedMessages++;
+        UA_LOG_WARNING_PUBSUB(psm->logging, dsr,
+                              "DataSetMessage is discarded: MajorVersion %u, "
+                              "expected %u",
+                              (unsigned)msg->header.configVersionMajorVersion,
+                              (unsigned)major);
+        return;
+    }
 
     /* OTee: a message ends the MessageReceiveTimeout Error state.
      *
@@ -807,8 +862,6 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
                               "Received a network message but not operational");
         return;
     }
-
-    /* TODO: Check ConfigurationVersion */
 
     /* OTee: DeltaFrames are applied as well as KeyFrames.
      *
@@ -872,6 +925,13 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
     }
     dsr->counters.receivedMessages++; /* counted once it is known to be usable */
 
+    /* OTee: the first usable key frame makes the reader Operational (§6.2.1) */
+    if(msg->header.dataSetMessageType == UA_DATASETMESSAGE_DATAKEYFRAME &&
+       !dsr->hasKeyFrame) {
+        dsr->hasKeyFrame = true;
+        UA_DataSetReader_setPubSubState(psm, dsr, dsr->head.state, UA_STATUSCODE_GOOD);
+    }
+
     /* Write the message fields. RT has the external data value configured. */
     const UA_Boolean isDelta =
         (msg->header.dataSetMessageType == UA_DATASETMESSAGE_DATADELTAFRAME);
@@ -897,6 +957,12 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
         } else {
             tv = &tvs->targetVariables[i];
             field = &msg->data.keyFrameFields[i];
+        }
+        /* OTee: a RawData field takes the header Status (Part 14 Table 34) */
+        if(msg->header.fieldEncoding == UA_FIELDENCODING_RAWDATA &&
+           msg->header.statusEnabled && msg->header.status != 0) {
+            field->hasStatus = true;
+            field->status = (UA_StatusCode)msg->header.status << 16;
         }
         UA_DataSetReader_overrideField(psm, dsr, tv, (size_t)(tv - tvs->targetVariables),
                                        field);
