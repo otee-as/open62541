@@ -478,12 +478,35 @@ UA_PubSubDataSetWriter_generateKeyFrameMessage(UA_PubSubManager *psm,
     return UA_STATUSCODE_GOOD;
 }
 
-/* the input message is already initialized and that the method 
- * must not be called twice for the same message */
+/* OTee: the bytes @p v takes in a DataSetMessage, as Variant or, under
+ * DataValue encoding, as the DataValue the content mask leaves. */
+static size_t
+UA_DataSetWriter_fieldSize(const UA_DataSetWriter *dsw, UA_FieldEncoding enc,
+                           const UA_DataValue *v) {
+    if(enc != UA_FIELDENCODING_DATAVALUE)
+        return UA_calcSizeBinary(&v->value, &UA_TYPES[UA_TYPES_VARIANT], NULL);
+    const u64 mask = (u64)dsw->config.dataSetFieldContentMask;
+    UA_DataValue dv = *v; /* shallow: only the flags change */
+    dv.hasStatus &= (mask & UA_DATASETFIELDCONTENTMASK_STATUSCODE) != 0;
+    dv.hasSourceTimestamp &= (mask & UA_DATASETFIELDCONTENTMASK_SOURCETIMESTAMP) != 0;
+    dv.hasSourcePicoseconds &= (mask & UA_DATASETFIELDCONTENTMASK_SOURCEPICOSECONDS) != 0;
+    dv.hasServerTimestamp &= (mask & UA_DATASETFIELDCONTENTMASK_SERVERTIMESTAMP) != 0;
+    dv.hasServerPicoseconds &= (mask & UA_DATASETFIELDCONTENTMASK_SERVERPICOSECONDS) != 0;
+    return UA_calcSizeBinary(&dv, &UA_TYPES[UA_TYPES_DATAVALUE], NULL);
+}
+
+/* the input message is already initialized and that the method
+ * must not be called twice for the same message.
+ *
+ * OTee: @p keySize and @p deltaSize total the field bodies of a key frame and
+ * of this delta frame, whose fields each add a 2-byte index (Part 14
+ * §7.2.4.5.6), so the caller can send the smaller. */
 static UA_StatusCode
 UA_PubSubDataSetWriter_generateDeltaFrameMessage(UA_PubSubManager *psm,
                                                  UA_DataSetMessage *dsm,
-                                                 UA_DataSetWriter *dsw) {
+                                                 UA_DataSetWriter *dsw,
+                                                 size_t *keySize, size_t *deltaSize) {
+    *keySize = *deltaSize = 0;
     UA_PublishedDataSet *pds = dsw->connectedDataSet;
     if(!pds)
         return UA_STATUSCODE_BADNOTFOUND;
@@ -501,12 +524,16 @@ UA_PubSubDataSetWriter_generateDeltaFrameMessage(UA_PubSubManager *psm,
         UA_DataValue value;
         UA_DataValue_init(&value);
         UA_PubSubDataSetField_sampleValue(psm, dsf, &value);
+        const size_t size =
+            UA_DataSetWriter_fieldSize(dsw, dsm->header.fieldEncoding, &value);
+        *keySize += size;
 
         /* Check if the value has changed */
         UA_DataSetWriterSample *ls = &dsw->lastSamples[counter];
         if(!UA_Variant_equal(&ls->value.value, &value.value)) {
             /* increase fieldCount for current delta message */
             dsm->fieldCount++;
+            *deltaSize += size + sizeof(UA_UInt16);
             ls->valueChanged = true;
 
             /* Update last stored sample */
@@ -761,13 +788,16 @@ UA_DataSetWriter_generateDataSetMessage(UA_PubSubManager *psm,
          * delta frames between (Part 14 §6.2.4.3). Upstream sent one more. */
         if(pds->fieldSize > 1 && dsw->deltaFrameCounter > 0 &&
            dsw->deltaFrameCounter < dsw->config.keyFrameCount) {
-            UA_PubSubDataSetWriter_generateDeltaFrameMessage(psm, dataSetMessage, dsw);
-            if(dataSetMessage->fieldCount < pds->fieldSize) {
+            size_t keySize, deltaSize;
+            UA_PubSubDataSetWriter_generateDeltaFrameMessage(psm, dataSetMessage, dsw,
+                                                             &keySize, &deltaSize);
+            if(deltaSize <= keySize) {
                 dsw->deltaFrameCounter++;
                 return UA_STATUSCODE_GOOD;
             }
-            /* OTee: every field changed, so the delta frame is the larger one
-             * and a key frame goes instead (Part 14 §7.2.4.5.6) */
+            /* OTee: the delta frame is the larger, so a key frame goes instead
+             * (Part 14 §7.2.4.5.6). Each index costs 2 bytes, so this can
+             * happen before every field has changed. */
             for(UA_UInt16 i = 0; i < dataSetMessage->fieldCount; i++)
                 UA_DataValue_clear(&dataSetMessage->data.deltaFrameFields[i].value);
             UA_free(dataSetMessage->data.deltaFrameFields);

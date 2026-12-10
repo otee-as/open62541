@@ -837,6 +837,25 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
         return;
     }
 
+    /* OTee: DeltaFrames are applied as well as KeyFrames.
+     *
+     * Part 14 §7.2.2.4.2 defines the DeltaFrame DataSetMessage as a standard
+     * message type carrying only the fields that changed, each preceded by its
+     * index in the full DataSet. The binary decoder here already produces them
+     * (UA_DataSetMessage_deltaFrame_decodeBinary); only this apply step was
+     * missing, so a Publisher configured with KeyFrameCount > 1 lost every
+     * update between key frames — quietly, since a dropped DataSetMessage is
+     * indistinguishable from a lost datagram. A message refused here must not
+     * revive the reader below. */
+    if(msg->header.dataSetMessageType != UA_DATASETMESSAGE_DATAKEYFRAME &&
+       msg->header.dataSetMessageType != UA_DATASETMESSAGE_DATADELTAFRAME &&
+       msg->header.dataSetMessageType != UA_DATASETMESSAGE_KEEPALIVE) {
+        dsr->counters.failedMessages++;
+        UA_LOG_WARNING_PUBSUB(psm->logging, dsr,
+                              "DataSetMessage is discarded: unsupported message type");
+        return;
+    }
+
     /* OTee: a message ends the MessageReceiveTimeout Error state.
      *
      * Part 14 §6.2.9.6 says the DataSetReader State "shall be changed to Error
@@ -863,24 +882,8 @@ UA_DataSetReader_process(UA_PubSubManager *psm, UA_DataSetReader *dsr,
         return;
     }
 
-    /* OTee: DeltaFrames are applied as well as KeyFrames.
-     *
-     * Part 14 §7.2.2.4.2 defines the DeltaFrame DataSetMessage as a standard
-     * message type carrying only the fields that changed, each preceded by its
-     * index in the full DataSet. The binary decoder here already produces them
-     * (UA_DataSetMessage_deltaFrame_decodeBinary); only this apply step was
-     * missing, so a Publisher configured with KeyFrameCount > 1 lost every
-     * update between key frames — quietly, since a dropped DataSetMessage is
-     * indistinguishable from a lost datagram. */
-    if(msg->header.dataSetMessageType != UA_DATASETMESSAGE_DATAKEYFRAME &&
-       msg->header.dataSetMessageType != UA_DATASETMESSAGE_DATADELTAFRAME &&
-       msg->header.dataSetMessageType != UA_DATASETMESSAGE_KEEPALIVE) {
-        dsr->counters.failedMessages++;
-        UA_LOG_WARNING_PUBSUB(psm->logging, dsr,
-                              "DataSetMessage is discarded: unsupported message type");
-        return;
-    }
-    /* Configure / Update the timeout callback */
+    /* Configure / Update the timeout callback. A KeepAlive restarts it too:
+     * it is the Publisher's sign of life (Part 14 §7.2.4.5.8). */
     if(dsr->config.messageReceiveTimeout > 0.0) {
         UA_EventLoop *el = psm->sc.server->config.eventLoop;
         if(dsr->msgRcvTimeoutTimerId == 0) {

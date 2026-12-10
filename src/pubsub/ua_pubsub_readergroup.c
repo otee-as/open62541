@@ -444,9 +444,8 @@ UA_ReaderGroup_process(UA_PubSubManager *psm, UA_ReaderGroup *rg,
        rg->head.state != UA_PUBSUBSTATE_PREOPERATIONAL)
         return false;
 
-    /* Set to operational if required */
-    rg->hasReceived = true;
-    UA_ReaderGroup_setPubSubState(psm, rg, rg->head.state);
+    /* OTee: hasReceived is set below, once one of this group's readers matches;
+     * every group sees every message, so setting it here followed others' traffic */
 
     /* Safe iteration. The current Reader might be deleted in the ReaderGroup
      * _setPubSubState callback. */

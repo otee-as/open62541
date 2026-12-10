@@ -394,6 +394,7 @@ if(UA_ENABLE_PUBSUB)
     endif()
 
     ua_add_test(pubsub/check_pubsub_subscribe_msgrcvtimeout.c)
+    ua_add_test(pubsub/check_pubsub_reader_revival.c)
 
     if(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
         ua_add_test(pubsub/check_pubsub_connection_ethernet.c)
