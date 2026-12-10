@@ -26,7 +26,7 @@ static UA_KeyValueRestriction udpManagerParams[UDP_MANAGERPARAMS] = {
     {{0, UA_STRING_STATIC("send-bufsize")}, &UA_TYPES[UA_TYPES_UINT32], false, true, false}
 };
 
-#define UDP_PARAMETERSSIZE 9
+#define UDP_PARAMETERSSIZE 10 /* OTee: +dscp */
 #define UDP_PARAMINDEX_LISTEN 0
 #define UDP_PARAMINDEX_ADDR 1
 #define UDP_PARAMINDEX_PORT 2
@@ -36,6 +36,7 @@ static UA_KeyValueRestriction udpManagerParams[UDP_MANAGERPARAMS] = {
 #define UDP_PARAMINDEX_REUSE 6
 #define UDP_PARAMINDEX_SOCKPRIO 7
 #define UDP_PARAMINDEX_VALIDATE 8
+#define UDP_PARAMINDEX_DSCP 9 /* OTee: IP DSCP of sent datagrams */
 
 static UA_KeyValueRestriction udpConnectionParams[UDP_PARAMETERSSIZE] = {
     {{0, UA_STRING_STATIC("listen")}, &UA_TYPES[UA_TYPES_BOOLEAN], false, true, false},
@@ -46,7 +47,8 @@ static UA_KeyValueRestriction udpConnectionParams[UDP_PARAMETERSSIZE] = {
     {{0, UA_STRING_STATIC("loopback")}, &UA_TYPES[UA_TYPES_BOOLEAN], false, true, false},
     {{0, UA_STRING_STATIC("reuse")}, &UA_TYPES[UA_TYPES_BOOLEAN], false, true, false},
     {{0, UA_STRING_STATIC("sockpriority")}, &UA_TYPES[UA_TYPES_UINT32], false, true, false},
-    {{0, UA_STRING_STATIC("validate")}, &UA_TYPES[UA_TYPES_BOOLEAN], false, true, false}
+    {{0, UA_STRING_STATIC("validate")}, &UA_TYPES[UA_TYPES_BOOLEAN], false, true, false},
+    {{0, UA_STRING_STATIC("dscp")}, &UA_TYPES[UA_TYPES_UINT32], false, true, false}
 };
 
 /* A registered file descriptor with an additional method pointer */
@@ -460,6 +462,30 @@ setSocketPriority(UA_SOCKET sockfd, UA_UInt32 socketPriority,
 }
 #endif
 
+/* OTee: DSCP is the upper six bits of the IPv4 TOS / IPv6 Traffic Class */
+static UA_StatusCode
+setDscp(UA_SOCKET sockfd, UA_UInt32 dscp, int ai_family, const UA_Logger *logger) {
+    UA_RESET_ERRNO;
+    int tos = (int)((dscp & 0x3F) << 2);
+#if UA_IPV6
+    if(UA_setsockopt(sockfd,
+                     ai_family == PF_INET6 ? IPPROTO_IPV6 : IPPROTO_IP,
+                     ai_family == PF_INET6 ? IPV6_TCLASS : IP_TOS,
+                     (const char *)&tos, sizeof(tos)) < 0)
+#else
+    if(UA_setsockopt(sockfd, IPPROTO_IP, IP_TOS, (const char *)&tos, sizeof(tos)) < 0)
+#endif
+    {
+        UA_LOG_SOCKET_ERRNO_WRAP(
+            UA_LOG_WARNING(logger, UA_LOGCATEGORY_NETWORK,
+                           "UDP %u\t| DSCP setup failed: "
+                           "Cannot set socket option IP_TOS. Error: %s",
+                           (unsigned)sockfd, errno_str));
+        return UA_STATUSCODE_BADINTERNALERROR;
+    }
+    return UA_STATUSCODE_GOOD;
+}
+
 static UA_StatusCode
 setConnectionConfig(UA_FD socket, const UA_KeyValueMap *params,
                     int ai_family, const UA_Logger *logger) {
@@ -513,6 +539,13 @@ setConnectionConfig(UA_FD socket, const UA_KeyValueMap *params,
     if(socketPriority)
         res |= setSocketPriority(socket, *socketPriority, logger);
 #endif
+
+    /* OTee: DSCP marking of sent datagrams */
+    const UA_UInt32 *dscp = (const UA_UInt32*)
+        UA_KeyValueMap_getScalar(params, udpConnectionParams[UDP_PARAMINDEX_DSCP].name,
+                                 &UA_TYPES[UA_TYPES_UINT32]);
+    if(dscp)
+        res |= setDscp(socket, *dscp, ai_family, logger);
 
     if(res != UA_STATUSCODE_GOOD) {
         UA_LOG_SOCKET_ERRNO_WRAP(
