@@ -772,6 +772,8 @@ secureChannel_delayedCloseTrustList(void *application, void *context) {
     UA_DelayedCallback *dc = (UA_DelayedCallback*)context;
     UA_Server *server = (UA_Server*)application;
 
+    /* A refused certificate raises an audit Event, which needs the lock (OTee fork) */
+    lockServer(server);
     UA_CertificateGroup *certGroup = &server->config.secureChannelPKI;
     UA_SecureChannel *channel;
     TAILQ_FOREACH(channel, &server->channels, serverEntry) {
@@ -787,6 +789,7 @@ secureChannel_delayedCloseTrustList(void *application, void *context) {
         if(res != UA_STATUSCODE_GOOD)
             UA_SecureChannel_shutdown(channel, UA_SHUTDOWNREASON_CLOSE);
     }
+    unlockServer(server);
     UA_free(dc);
 }
 

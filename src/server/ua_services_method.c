@@ -400,6 +400,7 @@ Operation_CallMethod(UA_Server *server, UA_Session *session,
                                    UA_BROWSEDIRECTION_FORWARD);
     if(!method) {
         result->statusCode = UA_STATUSCODE_BADMETHODINVALID;
+        UA_AUDIT(auditCall(server, session, request, result));
         return true;
     }
 
@@ -415,14 +416,23 @@ Operation_CallMethod(UA_Server *server, UA_Session *session,
     if(!object) {
         result->statusCode = UA_STATUSCODE_BADNODEIDUNKNOWN;
         UA_NODESTORE_RELEASE(server, method);
+        UA_AUDIT(auditCall(server, session, request, result));
         return true;
     }
 
     /* Continue with method and object (which can be an ObjectType) as
      * context */
+#ifdef UA_ENABLE_AUDITING
+    server->auditMethodRaised = false;
+#endif
     result->statusCode =
         callWithMethodAndObject(server, session, request,
                                 result, method, object);
+#ifdef UA_ENABLE_AUDITING
+    /* A Method that audits itself (with a subtype) is not audited twice */
+    if(!server->auditMethodRaised)
+        auditCall(server, session, request, result);
+#endif
 
     /* Release the method and object node */
     UA_NODESTORE_RELEASE(server, method);

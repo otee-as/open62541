@@ -313,6 +313,8 @@ START_TEST(server_certificate_eku_rule) {
 
     UA_ByteString wrong = {RSA_CLIENT_WRONG_EKU_LENGTH,
                            RSA_CLIENT_WRONG_EKU_PEM};
+    /* A refused certificate raises an audit Event, which needs the lock (OTee fork) */
+    lockServer(server);
     UA_StatusCode retval = validateCertificate(
         server, &config->secureChannelPKI, &policy, NULL, NULL,
         "EkuTest", NULL, wrong);
@@ -341,6 +343,7 @@ START_TEST(server_certificate_eku_rule) {
     retval = validateCertificate(server, &config->sessionPKI, &policy,
                                  NULL, NULL, "EkuTest", NULL, wrong);
     ck_assert_uint_eq(retval, UA_STATUSCODE_BADCERTIFICATEUSENOTALLOWED);
+    unlockServer(server);
 
     config->secureChannelPKI.verifyCertificate = applicationVerify;
     config->sessionPKI.verifyCertificate = userVerify;

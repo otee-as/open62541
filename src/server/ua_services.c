@@ -237,6 +237,7 @@ processServiceInternal(UA_Server *server, UA_SecureChannel *channel, UA_Session 
        sd->requestType == &UA_TYPES[UA_TYPES_CLOSESESSIONREQUEST]) {
         UA_ChannelService cs = (UA_ChannelService)(uintptr_t)sd->serviceCallback;
         cs(server, channel, request, response);
+        UA_AUDIT(auditSessionService(server, channel, sd->requestType, request, response));
         /* Store the authentication token created during CreateSession to help
          * fuzzing cover more lines */
 #ifdef FUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION
@@ -290,11 +291,33 @@ processServiceInternal(UA_Server *server, UA_SecureChannel *channel, UA_Session 
     return sd->serviceCallback(server, session, request, response);
 }
 
+static UA_Boolean
+processRequestInternal(UA_Server *server, UA_SecureChannel *channel,
+                       UA_UInt32 requestId, UA_ServiceDescription *sd,
+                       const UA_Request *request, UA_Response *response);
+
 UA_Boolean
 processRequest(UA_Server *server, UA_SecureChannel *channel,
                UA_UInt32 requestId, UA_ServiceDescription *sd,
                const UA_Request *request, UA_Response *response) {
     UA_LOCK_ASSERT(&server->serviceMutex);
+#ifdef UA_ENABLE_AUDITING
+    server->auditRequest = &request->requestHeader;
+    server->auditRequestType = sd->requestType;
+#endif
+    UA_Boolean done = processRequestInternal(server, channel, requestId, sd,
+                                             request, response);
+#ifdef UA_ENABLE_AUDITING
+    server->auditRequest = NULL;
+    server->auditRequestType = NULL;
+#endif
+    return done;
+}
+
+static UA_Boolean
+processRequestInternal(UA_Server *server, UA_SecureChannel *channel,
+                       UA_UInt32 requestId, UA_ServiceDescription *sd,
+                       const UA_Request *request, UA_Response *response) {
 
     /* Set the authenticationToken from the create session request to help
      * fuzzing cover more lines */

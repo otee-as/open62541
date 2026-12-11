@@ -14,17 +14,23 @@
 #include <string.h>
 #include <check.h>
 
+/* The fork's UA_ENABLE_AUDITING raises audit Events, not the
+ * UA_APPLICATIONNOTIFICATIONTYPE_AUDIT_* notifications counted here (OTee fork) */
+#if defined(UA_ENABLE_AUDITING) && defined(UA_APPLICATIONNOTIFICATIONTYPE_AUDIT_UPDATE_WRITE)
+# define CHECK_AUDIT_NOTIFICATIONS
+#endif
+
 /* The body of this test exercises the auditing notification path and uses
  * threading + C11 atomics. Guard the platform-specific includes AND the
  * body so tcc (MULTITHREADING=0) and reduced build configs that don't enable
  * auditing still compile cleanly. */
-#ifdef UA_ENABLE_AUDITING
+#ifdef CHECK_AUDIT_NOTIFICATIONS
 #include <stdio.h>
 #include "thread_wrapper.h"
 #include <stdatomic.h>
-#endif /* UA_ENABLE_AUDITING */
+#endif /* CHECK_AUDIT_NOTIFICATIONS */
 
-#ifdef UA_ENABLE_AUDITING
+#ifdef CHECK_AUDIT_NOTIFICATIONS
 static UA_Server *server = NULL;
 static UA_Boolean running = false;
 static THREAD_HANDLE server_thread;
@@ -277,6 +283,6 @@ int main(void) {
     return (failed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-#else  /* !UA_ENABLE_AUDITING */
+#else  /* !CHECK_AUDIT_NOTIFICATIONS */
 int main(void) { return EXIT_SUCCESS; }
 #endif

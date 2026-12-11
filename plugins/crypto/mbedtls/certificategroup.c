@@ -820,6 +820,33 @@ UA_CertificateUtils_verifyApplicationUri(const UA_ByteString *certificate,
 }
 
 UA_StatusCode
+UA_CertificateUtils_getApplicationUri(const UA_ByteString *certificate,
+                                      UA_String *applicationUri) {
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crt_init(&crt);
+    UA_StatusCode retval = UA_mbedTLS_LoadCertificate(certificate, &crt);
+    if(retval != UA_STATUSCODE_GOOD)
+        return retval;
+    retval = UA_STATUSCODE_BADCERTIFICATEURIINVALID;
+#if MBEDTLS_VERSION_NUMBER >= 0x03040000
+    for(mbedtls_x509_sequence *cur = &crt.subject_alt_names; cur; cur = cur->next) {
+        mbedtls_x509_subject_alternative_name san;
+        if(mbedtls_x509_parse_subject_alt_name(&cur->buf, &san) != 0)
+            continue;
+        if(san.type == MBEDTLS_X509_SAN_UNIFORM_RESOURCE_IDENTIFIER) {
+            UA_String uri = {san.san.unstructured_name.len, san.san.unstructured_name.p};
+            retval = UA_String_copy(&uri, applicationUri);
+            mbedtls_x509_free_subject_alt_name(&san);
+            break;
+        }
+        mbedtls_x509_free_subject_alt_name(&san);
+    }
+#endif
+    mbedtls_x509_crt_free(&crt);
+    return retval;
+}
+
+UA_StatusCode
 UA_CertificateUtils_getExpirationDate(UA_ByteString *certificate,
                                       UA_DateTime *expiryDateTime) {
     mbedtls_x509_crt publicKey;

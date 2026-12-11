@@ -116,7 +116,7 @@ UA_SecurityPolicy_EccCurve448(UA_SecurityPolicy *policy,
                               const UA_ByteString localPrivateKey,
                               const UA_Logger *logger);
 
-#if defined(__linux__) || defined(UA_ARCHITECTURE_WIN32)
+#if defined(__linux__) || defined(UA_ARCHITECTURE_WIN32) || defined(__APPLE__)
 UA_EXPORT UA_StatusCode
 UA_SecurityPolicy_Filestore(UA_SecurityPolicy *policy,
                             UA_SecurityPolicy *innerPolicy,

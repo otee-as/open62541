@@ -14,14 +14,20 @@
 #include "mp_printf.h"
 #include "ua_filestore_common.h"
 
+#include <stdio.h>  /* rename */
+#include <string.h>
+
 #ifdef UA_ENABLE_ENCRYPTION
 
-#if defined(__linux__) || defined(UA_ARCHITECTURE_WIN32)
+#if defined(__linux__) || defined(UA_ARCHITECTURE_WIN32) || defined(__APPLE__)
 
 /* In-Memory security policy as a base */
 typedef struct {
     UA_SecurityPolicy *innerPolicy;
     UA_String storePath;
+    /* The key a CreateSigningRequest generated, until UpdateCertificate stores
+     * it beside the certificate issued for it (OTee fork) */
+    UA_ByteString csrPrivateKey;
 } Filestore_Context;
 
 static bool
@@ -130,6 +136,71 @@ createCertName(const UA_ByteString *certificate, char *fileNameBuf, size_t fileN
 }
 
 
+/* The key stored beside the certificate in force: own/private/<name>.key for
+ * own/certs/<name>.der holding exactly that certificate */
+static UA_StatusCode
+readCurrentPrivateKey(const UA_String storePath, const UA_ByteString *certificate,
+                      UA_ByteString *key) {
+    char certDir[UA_PATH_MAX], keyDir[UA_PATH_MAX];
+    if(mp_snprintf(certDir, UA_PATH_MAX, "%.*s/ApplCerts/own/certs",
+                   (int)storePath.length, (char *)storePath.data) < 0 ||
+       mp_snprintf(keyDir, UA_PATH_MAX, "%.*s/ApplCerts/own/private",
+                   (int)storePath.length, (char *)storePath.data) < 0)
+        return UA_STATUSCODE_BADINTERNALERROR;
+    UA_DIR *d = UA_opendir(certDir);
+    if(!d)
+        return UA_STATUSCODE_BADNOTFOUND;
+    UA_StatusCode res = UA_STATUSCODE_BADNOTFOUND;
+    struct UA_DIRENT *e;
+    while(res != UA_STATUSCODE_GOOD && (e = UA_readdir(d)) != NULL) {
+        size_t n = strlen(e->d_name);
+        if(n <= 4 || strcmp(e->d_name + n - 4, ".der") != 0)
+            continue;
+        char path[UA_PATH_MAX];
+        if(mp_snprintf(path, UA_PATH_MAX, "%s/%s", certDir, e->d_name) < 0)
+            continue;
+        UA_ByteString onDisk = UA_BYTESTRING_NULL;
+        if(readFileToByteString(path, &onDisk) == UA_STATUSCODE_GOOD &&
+           UA_ByteString_equal(&onDisk, certificate) &&
+           mp_snprintf(path, UA_PATH_MAX, "%s/%.*s.key", keyDir, (int)(n - 4), e->d_name) >= 0)
+            res = readFileToByteString(path, key);
+        UA_ByteString_clear(&onDisk);
+    }
+    UA_closedir(d);
+    return res;
+}
+
+/* Move every file in dir but keep into dir/archive */
+static UA_StatusCode
+archiveOthers(const char *dir, const char *keep) {
+    char archive[UA_PATH_MAX];
+    if(mp_snprintf(archive, UA_PATH_MAX, "%s/archive", dir) < 0)
+        return UA_STATUSCODE_BADINTERNALERROR;
+    UA_DIR *d = UA_opendir(dir);
+    if(!d)
+        return UA_STATUSCODE_BADINTERNALERROR;
+    UA_StatusCode res = UA_STATUSCODE_GOOD;
+    struct UA_DIRENT *e;
+    while((e = UA_readdir(d)) != NULL) {
+        if(e->d_name[0] == '.' || strcmp(e->d_name, "archive") == 0 ||
+           strcmp(e->d_name, keep) == 0)
+            continue;
+        char from[UA_PATH_MAX], to[UA_PATH_MAX];
+        if(mp_snprintf(from, UA_PATH_MAX, "%s/%s", dir, e->d_name) < 0 ||
+           mp_snprintf(to, UA_PATH_MAX, "%s/%s", archive, e->d_name) < 0) {
+            res = UA_STATUSCODE_BADINTERNALERROR;
+            break;
+        }
+        (void)UA_mkdir(archive, 0700);
+        if(rename(from, to) != 0) {
+            res = UA_STATUSCODE_BADINTERNALERROR;
+            break;
+        }
+    }
+    UA_closedir(d);
+    return res;
+}
+
 static UA_StatusCode
 writeCertificateAndPrivateKeyToFilestore(const UA_String storePath,
                                          const UA_ByteString newCertificate,
@@ -172,10 +243,24 @@ writeCertificateAndPrivateKeyToFilestore(const UA_String storePath,
         return retval;
 
     /* Write new private key only if it is set */
-    if(newPrivateKey.length > 0)
-        return writeByteStringToFile(newKeyFilename, &newPrivateKey);
-    else
-        return UA_STATUSCODE_GOOD;
+    if(newPrivateKey.length > 0) {
+        retval = writeByteStringToFile(newKeyFilename, &newPrivateKey);
+        if(retval != UA_STATUSCODE_GOOD)
+            return retval;
+    } else {
+        return UA_STATUSCODE_BADINVALIDARGUMENT; /* a certificate is never stored without its key */
+    }
+
+    /* own/ then holds exactly the identity in force: a restart cannot pick a
+     * superseded one, and a retired key is kept, not deleted (OTee fork) */
+    char newCertName[UA_PATH_MAX], newKeyName[UA_PATH_MAX];
+    if(mp_snprintf(newCertName, UA_PATH_MAX, "%s%s", newFilename, ".der") < 0 ||
+       mp_snprintf(newKeyName, UA_PATH_MAX, "%s%s", newFilename, ".key") < 0)
+        return UA_STATUSCODE_BADINTERNALERROR;
+    retval = archiveOthers(ownCertPathDir, newCertName);
+    if(retval == UA_STATUSCODE_GOOD)
+        retval = archiveOthers(ownKeyPathDir, newKeyName);
+    return retval;
 }
 
 /************************/
@@ -553,8 +638,27 @@ updateCertificate_filestore(UA_SecurityPolicy *sp,
 
     sp->localCertificate = isp->localCertificate;
 
-    retval = writeCertificateAndPrivateKeyToFilestore(pc->storePath,
-                                                      newCertificate, newPrivateKey);
+    /* Without a key in the call, the certificate pairs with the key the CSR
+     * generated, or else with the key already in use (OPC 10000-12 7.10.5).
+     * Either way own/ must hold it under the new certificate's name, or the
+     * next start finds a certificate without its key. */
+    UA_ByteString key = newPrivateKey;
+    UA_ByteString current = UA_BYTESTRING_NULL;
+    if(key.length == 0 && pc->csrPrivateKey.length > 0) {
+        key = pc->csrPrivateKey;
+    } else if(key.length == 0) {
+        retval = readCurrentPrivateKey(pc->storePath, &localCertificateTmp, &current);
+        if(retval != UA_STATUSCODE_GOOD) {
+            UA_ByteString_clear(&localCertificateTmp);
+            return retval;
+        }
+        key = current;
+    }
+    retval = writeCertificateAndPrivateKeyToFilestore(pc->storePath, newCertificate, key);
+    UA_ByteString_memZero(&current);
+    UA_ByteString_clear(&current);
+    UA_ByteString_memZero(&pc->csrPrivateKey);
+    UA_ByteString_clear(&pc->csrPrivateKey);
     UA_ByteString_clear(&localCertificateTmp);
 
     return retval;
@@ -569,7 +673,15 @@ createSigningRequest_filestore(UA_SecurityPolicy *sp,
                                UA_ByteString *newPrivateKey) {
     Filestore_Context *pc = (Filestore_Context *) sp->policyContext;
     UA_SecurityPolicy *isp = pc->innerPolicy;
-    return isp->createSigningRequest(isp, subjectName, nonce, params, csr, newPrivateKey);
+    UA_StatusCode res =
+        isp->createSigningRequest(isp, subjectName, nonce, params, csr, newPrivateKey);
+    /* Every policy of the group sees the same generated key; keep one copy */
+    if(res == UA_STATUSCODE_GOOD && newPrivateKey && newPrivateKey->length > 0) {
+        UA_ByteString_memZero(&pc->csrPrivateKey);
+        UA_ByteString_clear(&pc->csrPrivateKey);
+        res = UA_ByteString_copy(newPrivateKey, &pc->csrPrivateKey);
+    }
+    return res;
 }
 
 static UA_StatusCode
@@ -600,6 +712,8 @@ clear_filestore(UA_SecurityPolicy *sp) {
 
     pc->innerPolicy->clear(pc->innerPolicy);
     UA_String_clear(&pc->storePath);
+    UA_ByteString_memZero(&pc->csrPrivateKey);
+    UA_ByteString_clear(&pc->csrPrivateKey);
     UA_free(pc->innerPolicy);
     UA_free(pc);
     sp->policyContext = NULL;
@@ -719,6 +833,6 @@ UA_SecurityPolicy_Filestore(UA_SecurityPolicy *sp,
     return UA_STATUSCODE_GOOD;
 }
 
-#endif /* defined(__linux__) || defined(UA_ARCHITECTURE_WIN32) */
+#endif /* defined(__linux__) || defined(UA_ARCHITECTURE_WIN32) || defined(__APPLE__) */
 
 #endif /* UA_ENABLE_ENCRYPTION */
