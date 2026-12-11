@@ -77,6 +77,12 @@ UA_EXPORT UA_StatusCode
 UA_CertificateUtils_verifyApplicationUri(const UA_ByteString *certificate,
                                          const UA_String *applicationUri);
 
+/* Get the applicationUri a certificate names: its first SubjectAltName URI.
+ * Bad_CertificateUriInvalid when it has none. The caller clears the String. */
+UA_EXPORT UA_StatusCode
+UA_CertificateUtils_getApplicationUri(const UA_ByteString *certificate,
+                                      UA_String *applicationUri);
+
 /* Get the expire date from certificate */
 UA_EXPORT UA_StatusCode
 UA_CertificateUtils_getExpirationDate(UA_ByteString *certificate,

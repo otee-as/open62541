@@ -671,4 +671,78 @@ UA_Server_setSksClient(UA_Server *server, UA_String securityGroupId,
     return retval;
 }
 
+UA_StatusCode
+setSecurityKeys(UA_Server *server, const UA_String securityGroupId,
+                const UA_String securityPolicyUri, UA_UInt32 currentTokenId,
+                const UA_ByteString currentKey, size_t futureKeySize,
+                const UA_ByteString *futureKeys, UA_Duration msTimeToNextKey,
+                UA_Duration msKeyLifeTime) {
+    UA_LOCK_ASSERT(&server->serviceMutex);
+    UA_PubSubManager *psm = getPSM(server);
+    UA_PubSubKeyStorage *ks = UA_PubSubKeyStorage_find(psm, securityGroupId);
+    if(!ks)
+        return UA_STATUSCODE_BADNOTFOUND;
+    if(!UA_String_equal(&securityPolicyUri, &ks->policy->policyUri))
+        return UA_STATUSCODE_BADSECURITYPOLICYREJECTED;
+    /* Part 14 Table 155: every key is the policy's whole key data */
+    if(currentKey.length != ks->policy->nonceLength)
+        return UA_STATUSCODE_BADINVALIDARGUMENT;
+    for(size_t i = 0; i < futureKeySize; i++) {
+        if(futureKeys[i].length != ks->policy->nonceLength)
+            return UA_STATUSCODE_BADINVALIDARGUMENT;
+    }
+
+    UA_StatusCode retval = UA_STATUSCODE_GOOD;
+    UA_PubSubKeyListItem *current = UA_PubSubKeyStorage_getKeyByKeyId(ks, currentTokenId);
+    if(!current) {
+        /* An unknown CurrentTokenId discards the existing list (9.1.3.3) */
+        UA_PubSubKeyStorage_clearKeyList(ks);
+        retval |= (UA_PubSubKeyStorage_push(ks, &currentKey, currentTokenId)) ?
+            UA_STATUSCODE_GOOD : UA_STATUSCODE_BADOUTOFMEMORY;
+    }
+    UA_PubSubKeyStorage_setCurrentKey(ks, currentTokenId);
+    retval |= UA_PubSubKeyStorage_addSecurityKeys(ks, futureKeySize,
+                                                  (UA_ByteString *)(uintptr_t)futureKeys,
+                                                  currentTokenId);
+    ks->keyLifeTime = msKeyLifeTime;
+    if(retval != UA_STATUSCODE_GOOD)
+        return retval;
+
+    retval = UA_PubSubKeyStorage_activateKeyToChannelContext(psm, UA_NODEID_NULL,
+                                                             ks->securityGroupID);
+    if(retval != UA_STATUSCODE_GOOD) {
+        UA_LOG_INFO(server->config.logging, UA_LOGCATEGORY_SERVER,
+                    "Failed to import Symmetric Keys into PubSub Channel Context with %s",
+                    UA_StatusCode_name(retval));
+        return retval;
+    }
+
+    /* No rollover without a lifetime: a zero interval would fire at once, forever */
+    if(msKeyLifeTime <= 0.0 && msTimeToNextKey <= 0.0)
+        return UA_STATUSCODE_GOOD;
+    if(ks->callBackId != 0) {
+        UA_EventLoop *el = server->config.eventLoop;
+        el->removeTimer(el, ks->callBackId);
+        ks->callBackId = 0;
+    }
+    UA_Duration callbackTime = (msTimeToNextKey > 0) ? msTimeToNextKey : msKeyLifeTime;
+    return UA_PubSubKeyStorage_addKeyRolloverCallback(
+        psm, ks, (UA_Callback)UA_PubSubKeyStorage_keyRolloverCallback,
+        callbackTime, &ks->callBackId);
+}
+
+UA_StatusCode
+UA_Server_setSecurityKeys(UA_Server *server, const UA_String securityGroupId,
+                          const UA_String securityPolicyUri, UA_UInt32 currentTokenId,
+                          const UA_ByteString currentKey, size_t futureKeySize,
+                          const UA_ByteString *futureKeys, UA_Duration msTimeToNextKey,
+                          UA_Duration msKeyLifeTime) {
+    lockServer(server);
+    UA_StatusCode res = setSecurityKeys(server, securityGroupId, securityPolicyUri,
+                                        currentTokenId, currentKey, futureKeySize,
+                                        futureKeys, msTimeToNextKey, msKeyLifeTime);
+    unlockServer(server);
+    return res;
+}
+
 #endif

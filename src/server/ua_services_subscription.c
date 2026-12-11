@@ -716,6 +716,15 @@ Service_TransferSubscriptions(UA_Server *server, UA_Session *session,
                                       &UA_TYPES[UA_TYPES_UINT32],
                                       &response->resultsSize,
                                       &UA_TYPES[UA_TYPES_TRANSFERRESULT]);
+#ifdef UA_ENABLE_AUDITING
+    /* 6.5.10: every TransferSubscriptions, successful or not */
+    for(size_t i = 0; i < request->subscriptionIdsSize; i++) {
+        UA_StatusCode itemRes = response->responseHeader.serviceResult;
+        if(itemRes == UA_STATUSCODE_GOOD && i < response->resultsSize)
+            itemRes = response->results[i].statusCode;
+        auditTransferSubscription(server, session, itemRes);
+    }
+#endif
     return true;
 }
 

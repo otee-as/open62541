@@ -348,12 +348,31 @@ editNode(UA_Server *server, UA_Session *session, const UA_NodeId *nodeId,
 /* Certificate Validation */
 /**************************/
 
+static UA_StatusCode
+validateCertificateInternal(UA_Server *server, UA_CertificateGroup *cg,
+                            UA_SecureChannel *channel, UA_Session *session,
+                            const char *logPrefix,
+                            const UA_ApplicationDescription *ad,
+                            const UA_ByteString certificate);
+
 UA_StatusCode
 validateCertificate(UA_Server *server, UA_CertificateGroup *cg,
                     UA_SecureChannel *channel, UA_Session *session,
                     const char *logPrefix,
                     const UA_ApplicationDescription *ad,
                     const UA_ByteString certificate) {
+    UA_StatusCode res = validateCertificateInternal(server, cg, channel, session,
+                                                    logPrefix, ad, certificate);
+    UA_AUDIT(if(res != UA_STATUSCODE_GOOD) auditCertificate(server, &certificate, res));
+    return res;
+}
+
+static UA_StatusCode
+validateCertificateInternal(UA_Server *server, UA_CertificateGroup *cg,
+                            UA_SecureChannel *channel, UA_Session *session,
+                            const char *logPrefix,
+                            const UA_ApplicationDescription *ad,
+                            const UA_ByteString certificate) {
     /* Verify the ApplicationUri */
     UA_StatusCode res = UA_STATUSCODE_GOOD;
     if(ad) {

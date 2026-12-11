@@ -759,6 +759,29 @@ cleanup:
 }
 
 UA_StatusCode
+UA_CertificateUtils_getApplicationUri(const UA_ByteString *certificate,
+                                      UA_String *applicationUri) {
+    X509 *x = UA_OpenSSL_LoadCertificate(certificate, EVP_PKEY_NONE);
+    if(!x)
+        return UA_STATUSCODE_BADCERTIFICATEINVALID;
+    GENERAL_NAMES *names = (GENERAL_NAMES *)
+        X509_get_ext_d2i(x, NID_subject_alt_name, NULL, NULL);
+    UA_StatusCode ret = UA_STATUSCODE_BADCERTIFICATEURIINVALID;
+    for(int i = 0; names && i < sk_GENERAL_NAME_num(names); i++) {
+        GENERAL_NAME *value = sk_GENERAL_NAME_value(names, i);
+        if(value->type == GEN_URI) {
+            UA_String uri = {(size_t)value->d.ia5->length, value->d.ia5->data};
+            ret = UA_String_copy(&uri, applicationUri);
+            break;
+        }
+    }
+    if(names)
+        sk_GENERAL_NAME_pop_free(names, GENERAL_NAME_free);
+    X509_free(x);
+    return ret;
+}
+
+UA_StatusCode
 UA_CertificateUtils_verifyApplicationUri(const UA_ByteString *certificate,
                                          const UA_String *applicationURI) {
     const unsigned char *pData = certificate->data;

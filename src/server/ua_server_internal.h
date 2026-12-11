@@ -269,6 +269,16 @@ struct UA_Server {
 
     /* GDS Manager for certificate management */
     UA_GDSManager gdsManager;
+
+#ifdef UA_ENABLE_AUDITING
+    /* The request being serviced, for ClientAuditEntryId and the CloseSession
+     * SourceName (OPC 10000-5 6.4.3, 6.4.7). NULL outside a service. */
+    const UA_RequestHeader *auditRequest;
+    const UA_DataType *auditRequestType;
+    /* Set when a Method callback raised an AuditUpdateMethodEventType (or a
+     * subtype) itself, so the generic audit of the Call is not doubled */
+    UA_Boolean auditMethodRaised;
+#endif
 };
 
 /* In case the configuration was updated. Make the ->next pointer in the
@@ -958,6 +968,63 @@ UA_Session_getNodeDisplayName(const UA_Session *session,
 UA_LocalizedText
 UA_Session_getNodeDescription(const UA_Session *session,
                               const UA_NodeHead *head);
+
+/***********************/
+/* Auditing            */
+/***********************/
+
+/* The audit Events of OPC 10000-4 6.5, as OPC 10000-5 6.4 defines them.
+ * Compiled in with UA_ENABLE_AUDITING, which also makes Server.Auditing TRUE.
+ * The admin Session (internal calls) is never audited. */
+#ifdef UA_ENABLE_AUDITING
+# define UA_AUDIT(call) call
+
+void
+auditOpenSecureChannel(UA_Server *server, UA_SecureChannel *channel,
+                       const UA_String *policyUri, UA_MessageSecurityMode mode,
+                       UA_SecurityTokenRequestType type, UA_UInt32 lifetime,
+                       const UA_ByteString *clientCertificate, UA_StatusCode res);
+
+void
+auditCloseSecureChannel(UA_Server *server, UA_SecureChannel *channel);
+
+void
+auditCertificate(UA_Server *server, const UA_ByteString *certificate,
+                 UA_StatusCode res);
+
+void
+auditSessionService(UA_Server *server, UA_SecureChannel *channel,
+                    const UA_DataType *requestType, const UA_Request *request,
+                    const UA_Response *response);
+
+void
+auditSessionEnd(UA_Server *server, const UA_Session *session,
+                UA_ShutdownReason reason);
+
+void
+auditCancel(UA_Server *server, UA_Session *session, UA_UInt32 requestHandle,
+            UA_StatusCode res);
+
+void
+auditWrite(UA_Server *server, UA_Session *session, const UA_WriteValue *wv,
+           const UA_DataValue *oldValue, UA_StatusCode res);
+
+void
+auditCall(UA_Server *server, UA_Session *session,
+          const UA_CallMethodRequest *request, const UA_CallMethodResult *result);
+
+void
+auditNodeManagement(UA_Server *server, UA_Session *session, UA_UInt32 eventType,
+                    const char *sourceName, const char *field,
+                    const void *item, const UA_DataType *itemType,
+                    UA_StatusCode res);
+
+void
+auditTransferSubscription(UA_Server *server, UA_Session *session,
+                          UA_StatusCode res);
+#else
+# define UA_AUDIT(call)
+#endif
 
 _UA_END_DECLS
 

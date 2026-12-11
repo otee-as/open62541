@@ -1905,10 +1905,28 @@ UA_Boolean
 Operation_Write(UA_Server *server, UA_Session *session,
                 const UA_WriteValue *wv, UA_StatusCode *result) {
     UA_assert(session != NULL);
+#ifdef UA_ENABLE_AUDITING
+    /* 6.4.25: OldValue is the attribute before the Write */
+    UA_DataValue oldValue;
+    UA_DataValue_init(&oldValue);
+    if(session != &server->adminSession) {
+        UA_ReadValueId rvi;
+        UA_ReadValueId_init(&rvi);
+        rvi.nodeId = wv->nodeId;
+        rvi.attributeId = wv->attributeId;
+        rvi.indexRange = wv->indexRange;
+        oldValue = readWithSession(server, &server->adminSession, &rvi,
+                                   UA_TIMESTAMPSTORETURN_NEITHER);
+    }
+#endif
     *result = editNode(server, session, &wv->nodeId, wv->attributeId,
                        UA_REFERENCETYPESET_NONE, UA_BROWSEDIRECTION_INVALID,
                        (UA_EditNodeCallback)copyAttributeIntoNode,
                        (void*)(uintptr_t)wv);
+#ifdef UA_ENABLE_AUDITING
+    auditWrite(server, session, wv, &oldValue, *result);
+    UA_DataValue_clear(&oldValue);
+#endif
     return (*result != UA_STATUSCODE_GOODCOMPLETESASYNCHRONOUSLY);
 }
 

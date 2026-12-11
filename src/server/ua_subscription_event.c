@@ -1542,6 +1542,13 @@ createEvent(UA_Server *server, const UA_EventDescription *ed,
             UA_ByteString *outEventId) {
     UA_StatusCode res = UA_STATUSCODE_GOOD;
     UA_LOCK_ASSERT(&server->serviceMutex);
+#ifdef UA_ENABLE_AUDITING
+    static const UA_NodeId auditMethod =
+        {0, UA_NODEIDTYPE_NUMERIC, {UA_NS0ID_AUDITUPDATEMETHODEVENTTYPE}};
+    if(isNodeInTree_singleRef(server, &ed->eventType, &auditMethod,
+                              UA_REFERENCETYPEINDEX_HASSUBTYPE))
+        server->auditMethodRaised = true;
+#endif
 
     /* MonitoredItem can only be filtered if the Subscription is defined.
      * Subscription can only be filtered if a Session is defined. */

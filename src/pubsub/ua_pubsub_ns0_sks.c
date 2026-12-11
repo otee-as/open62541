@@ -158,57 +158,10 @@ setSecurityKeysAction(UA_Server *server, const UA_NodeId *sessionId, void *sessi
         !UA_Variant_hasScalarType(&input[6], &UA_TYPES[UA_TYPES_DOUBLE]))) /*TimeToNextKey*/
         return UA_STATUSCODE_BADTYPEMISMATCH;
 
-    UA_Duration callbackTime;
-    UA_String *securityGroupId = (UA_String *)input[0].data;
-    UA_String *securityPolicyUri = (UA_String *)input[1].data;
-    UA_UInt32 currentKeyId = *(UA_UInt32 *)input[2].data;
-    UA_ByteString *currentKey = (UA_ByteString *)input[3].data;
-    UA_ByteString *futureKeys = (UA_ByteString *)input[4].data;
-    size_t futureKeySize = input[4].arrayLength;
-    UA_Duration msTimeToNextKey = *(UA_Duration *)input[5].data;
-    UA_Duration msKeyLifeTime = *(UA_Duration *)input[6].data;
-
-    UA_PubSubManager *psm = getPSM(server);
-    UA_PubSubKeyStorage *ks =
-        UA_PubSubKeyStorage_find(psm, *securityGroupId);
-    if(!ks)
-        return UA_STATUSCODE_BADNOTFOUND;
-
-    if(!UA_String_equal(securityPolicyUri, &ks->policy->policyUri))
-        return UA_STATUSCODE_BADSECURITYPOLICYREJECTED;
-
-    UA_StatusCode retval = UA_STATUSCODE_GOOD;
-    UA_PubSubKeyListItem *current = UA_PubSubKeyStorage_getKeyByKeyId(ks, currentKeyId);
-    if(!current) {
-        UA_PubSubKeyStorage_clearKeyList(ks);
-        retval |= (UA_PubSubKeyStorage_push(ks, currentKey, currentKeyId)) ?
-            UA_STATUSCODE_GOOD : UA_STATUSCODE_BADOUTOFMEMORY;
-    }
-    UA_PubSubKeyStorage_setCurrentKey(ks, currentKeyId);
-    retval |= UA_PubSubKeyStorage_addSecurityKeys(ks, futureKeySize,
-                                                  futureKeys, currentKeyId);
-    ks->keyLifeTime = msKeyLifeTime;
-    if(retval != UA_STATUSCODE_GOOD)
-        return retval;
-
-    retval = UA_PubSubKeyStorage_activateKeyToChannelContext(psm, UA_NODEID_NULL,
-                                                             ks->securityGroupID);
-    if(retval != UA_STATUSCODE_GOOD) {
-        UA_LOG_INFO(
-            server->config.logging, UA_LOGCATEGORY_SERVER,
-            "Failed to import Symmetric Keys into PubSub Channel Context with %s \n",
-            UA_StatusCode_name(retval));
-        return retval;
-    }
-
-    callbackTime = msKeyLifeTime;
-    if(msTimeToNextKey > 0)
-        callbackTime = msTimeToNextKey;
-
-    /* Move to setSecurityKeysAction */
-    return UA_PubSubKeyStorage_addKeyRolloverCallback(
-        psm, ks, (UA_Callback)UA_PubSubKeyStorage_keyRolloverCallback,
-        callbackTime, &ks->callBackId);
+    return setSecurityKeys(server, *(UA_String *)input[0].data, *(UA_String *)input[1].data,
+                           *(UA_UInt32 *)input[2].data, *(UA_ByteString *)input[3].data,
+                           input[4].arrayLength, (UA_ByteString *)input[4].data,
+                           *(UA_Duration *)input[5].data, *(UA_Duration *)input[6].data);
 }
 
 static UA_StatusCode
@@ -257,6 +210,10 @@ getSecurityKeysAction(UA_Server *server, const UA_NodeId *sessionId, void *sessi
 
     UA_Boolean executable = false;
     UA_SecurityGroup *sg = UA_SecurityGroup_findByName(psm, *securityGroupId);
+    /* A KeyStorage a Writer- or ReaderGroup attached has no SecurityGroup:
+     * this Server is not the SKS for it, so there is nothing to hand out. */
+    if(!sg)
+        return UA_STATUSCODE_BADNOTFOUND;
     void *sgNodeCtx;
     getNodeContext(server, sg->securityGroupNodeId, (void **)&sgNodeCtx);
     executable = server->config.accessControl.getUserExecutableOnObject(

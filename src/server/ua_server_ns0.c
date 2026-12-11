@@ -473,7 +473,11 @@ readAuditing(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext
     UA_Boolean *boolean = UA_Boolean_new();
     if(!boolean)
         return UA_STATUSCODE_BADOUTOFMEMORY;
+    #ifdef UA_ENABLE_AUDITING
+    *boolean = true; /* OPC 10000-5 6.3.1: the Server generates audit Events */
+#else
     *boolean = false;
+#endif
     value->value.data = boolean;
     value->value.arrayDimensionsSize = 0;
     value->value.arrayDimensions = NULL;

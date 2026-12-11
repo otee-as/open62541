@@ -24,14 +24,31 @@
  * - Process the OpenSecureChannelRequest (here, via standard service call logic)
  */
 
+static UA_StatusCode
+processOPN_AsymHeaderInternal(UA_Server *server, UA_SecureChannel *channel,
+                              const UA_AsymmetricAlgorithmSecurityHeader *asymHeader);
+
 UA_StatusCode
 processOPN_AsymHeader(void *application, UA_SecureChannel *channel,
                       const UA_AsymmetricAlgorithmSecurityHeader *asymHeader) {
     if(channel->securityPolicy)
         return UA_STATUSCODE_GOOD;
+    UA_Server *server = (UA_Server *)application;
+    UA_StatusCode res = processOPN_AsymHeaderInternal(server, channel, asymHeader);
+    /* A channel refused before the OpenSecureChannel request is decoded */
+    UA_AUDIT(if(res != UA_STATUSCODE_GOOD)
+                 auditOpenSecureChannel(server, channel, &asymHeader->securityPolicyUri,
+                                        UA_MESSAGESECURITYMODE_INVALID,
+                                        UA_SECURITYTOKENREQUESTTYPE_ISSUE, 0,
+                                        &asymHeader->senderCertificate, res));
+    return res;
+}
+
+static UA_StatusCode
+processOPN_AsymHeaderInternal(UA_Server *server, UA_SecureChannel *channel,
+                              const UA_AsymmetricAlgorithmSecurityHeader *asymHeader) {
 
     /* Iterate over available endpoints and choose the correct one */
-    UA_Server *server = (UA_Server *)application;
     UA_ServerConfig *sc = &server->config;
     UA_SecurityPolicy *securityPolicy = NULL;
     for(size_t i = 0; i < sc->securityPoliciesSize; ++i) {
@@ -211,6 +228,7 @@ Service_OpenSecureChannel(UA_Server *server, UA_SecureChannel *channel,
 /* The server does not send a CloseSecureChannel response */
 void
 Service_CloseSecureChannel(UA_Server *server, UA_SecureChannel *channel) {
+    UA_AUDIT(auditCloseSecureChannel(server, channel));
     UA_SecureChannel_shutdown(channel, UA_SHUTDOWNREASON_CLOSE);
 }
 

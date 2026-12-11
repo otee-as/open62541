@@ -327,6 +327,12 @@ processOPN(UA_Server *server, UA_SecureChannel *channel,
     UA_OpenSecureChannelResponse openScResponse;
     UA_OpenSecureChannelResponse_init(&openScResponse);
     Service_OpenSecureChannel(server, channel, &openSecureChannelRequest, &openScResponse);
+    UA_AUDIT(auditOpenSecureChannel(server, channel, &channel->securityPolicy->policyUri,
+                                    openSecureChannelRequest.securityMode,
+                                    openSecureChannelRequest.requestType,
+                                    openSecureChannelRequest.requestedLifetime,
+                                    &channel->remoteCertificate,
+                                    openScResponse.responseHeader.serviceResult));
     UA_OpenSecureChannelRequest_clear(&openSecureChannelRequest);
     if(openScResponse.responseHeader.serviceResult != UA_STATUSCODE_GOOD) {
         UA_LOG_WARNING_CHANNEL(server->config.logging, channel,

@@ -1750,6 +1750,16 @@ Service_AddNodes(UA_Server *server, UA_Session *session,
                                       &UA_TYPES[UA_TYPES_ADDNODESITEM],
                                       &response->resultsSize,
                                       &UA_TYPES[UA_TYPES_ADDNODESRESULT]);
+#ifdef UA_ENABLE_AUDITING
+    /* 6.5.7: one Event per item, failed ones included */
+    for(size_t i = 0; i < request->nodesToAddSize; i++) {
+        UA_StatusCode itemRes = response->responseHeader.serviceResult;
+        if(itemRes == UA_STATUSCODE_GOOD && i < response->resultsSize)
+            itemRes = response->results[i].statusCode;
+        auditNodeManagement(server, session, UA_NS0ID_AUDITADDNODESEVENTTYPE, "NodeManagement/AddNodes", "/NodesToAdd",
+                            &request->nodesToAdd[i], &UA_TYPES[UA_TYPES_ADDNODESITEM], itemRes);
+    }
+#endif
     return true;
 }
 
@@ -2258,6 +2268,16 @@ Service_DeleteNodes(UA_Server *server, UA_Session *session,
                                       &UA_TYPES[UA_TYPES_DELETENODESITEM],
                                       &response->resultsSize,
                                       &UA_TYPES[UA_TYPES_STATUSCODE]);
+#ifdef UA_ENABLE_AUDITING
+    /* 6.5.7: one Event per item, failed ones included */
+    for(size_t i = 0; i < request->nodesToDeleteSize; i++) {
+        UA_StatusCode itemRes = response->responseHeader.serviceResult;
+        if(itemRes == UA_STATUSCODE_GOOD && i < response->resultsSize)
+            itemRes = response->results[i];
+        auditNodeManagement(server, session, UA_NS0ID_AUDITDELETENODESEVENTTYPE, "NodeManagement/DeleteNodes", "/NodesToDelete",
+                            &request->nodesToDelete[i], &UA_TYPES[UA_TYPES_DELETENODESITEM], itemRes);
+    }
+#endif
     return true;
 }
 
@@ -2445,6 +2465,16 @@ Service_AddReferences(UA_Server *server, UA_Session *session,
                                       &UA_TYPES[UA_TYPES_ADDREFERENCESITEM],
                                       &response->resultsSize,
                                       &UA_TYPES[UA_TYPES_STATUSCODE]);
+#ifdef UA_ENABLE_AUDITING
+    /* 6.5.7: one Event per item, failed ones included */
+    for(size_t i = 0; i < request->referencesToAddSize; i++) {
+        UA_StatusCode itemRes = response->responseHeader.serviceResult;
+        if(itemRes == UA_STATUSCODE_GOOD && i < response->resultsSize)
+            itemRes = response->results[i];
+        auditNodeManagement(server, session, UA_NS0ID_AUDITADDREFERENCESEVENTTYPE, "NodeManagement/AddReferences", "/ReferencesToAdd",
+                            &request->referencesToAdd[i], &UA_TYPES[UA_TYPES_ADDREFERENCESITEM], itemRes);
+    }
+#endif
     return true;
 }
 
@@ -2563,6 +2593,16 @@ Service_DeleteReferences(UA_Server *server, UA_Session *session,
                                       &UA_TYPES[UA_TYPES_DELETEREFERENCESITEM],
                                       &response->resultsSize,
                                       &UA_TYPES[UA_TYPES_STATUSCODE]);
+#ifdef UA_ENABLE_AUDITING
+    /* 6.5.7: one Event per item, failed ones included */
+    for(size_t i = 0; i < request->referencesToDeleteSize; i++) {
+        UA_StatusCode itemRes = response->responseHeader.serviceResult;
+        if(itemRes == UA_STATUSCODE_GOOD && i < response->resultsSize)
+            itemRes = response->results[i];
+        auditNodeManagement(server, session, UA_NS0ID_AUDITDELETEREFERENCESEVENTTYPE, "NodeManagement/DeleteReferences", "/ReferencesToDelete",
+                            &request->referencesToDelete[i], &UA_TYPES[UA_TYPES_DELETEREFERENCESITEM], itemRes);
+    }
+#endif
     return true;
 }
 

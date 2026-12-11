@@ -343,4 +343,13 @@ getSecurityKeysAndStoreFetchedKeys(UA_PubSubManager *psm,
 
 _UA_END_DECLS
 
+/* SetSecurityKeys without the Method's Session checks, for the Method and for
+ * a local key source. Locked. */
+UA_StatusCode
+setSecurityKeys(UA_Server *server, const UA_String securityGroupId,
+                const UA_String securityPolicyUri, UA_UInt32 currentTokenId,
+                const UA_ByteString currentKey, size_t futureKeySize,
+                const UA_ByteString *futureKeys, UA_Duration msTimeToNextKey,
+                UA_Duration msKeyLifeTime);
+
 #endif /* UA_ENABLE_PUBSUB */

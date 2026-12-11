@@ -1067,6 +1067,23 @@ UA_Server_setSksClient(UA_Server *server, UA_String securityGroupId,
                        UA_ClientConfig *clientConfig, const char *endpointUrl,
                        UA_Server_sksPullRequestCallback callback, void *context);
 
+/* Load the keys of a SecurityGroup as the SetSecurityKeys Method does
+ * (OPC 10000-14 9.1.3.3), from the application rather than over a Session:
+ * every Writer- and ReaderGroup with this SecurityGroupId uses them, and they
+ * roll over after TimeToNextKey, then each KeyLifetime. A KeyLifetime and
+ * TimeToNextKey of 0 load the key without rollover. Each key is the policy's
+ * whole key data (OPC 10000-14 Table 155).
+ *
+ * @return Good; Bad_NotFound when no group uses the SecurityGroupId;
+ *         Bad_SecurityPolicyRejected for another policy; Bad_InvalidArgument
+ *         for a key of the wrong length. */
+UA_EXPORT UA_StatusCode UA_THREADSAFE
+UA_Server_setSecurityKeys(UA_Server *server, const UA_String securityGroupId,
+                          const UA_String securityPolicyUri, UA_UInt32 currentTokenId,
+                          const UA_ByteString currentKey, size_t futureKeySize,
+                          const UA_ByteString *futureKeys, UA_Duration msTimeToNextKey,
+                          UA_Duration msKeyLifeTime);
+
 UA_EXPORT UA_StatusCode UA_THREADSAFE
 UA_Server_setReaderGroupActivateKey(UA_Server *server,
                                     const UA_NodeId readerGroupId);

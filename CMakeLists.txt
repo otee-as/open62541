@@ -120,6 +120,10 @@ option(UA_ENABLE_JSON_ENCODING "Enable JSON encoding" ON)
 option(UA_ENABLE_XML_ENCODING "Enable XML encoding" ON)
 option(UA_ENABLE_NODESETLOADER "Enable nodesetLoader public API" OFF)
 option(UA_ENABLE_GDS_PUSHMANAGEMENT "Enable GDS pushManagement support" OFF)
+option(UA_ENABLE_AUDITING "Generate the audit Events of OPC 10000-4 6.5 and report Server.Auditing TRUE" OFF)
+if(UA_ENABLE_AUDITING AND NOT UA_ENABLE_SUBSCRIPTIONS_EVENTS)
+    message(FATAL_ERROR "Auditing raises Events: it needs UA_ENABLE_SUBSCRIPTIONS_EVENTS")
+endif()
 option(UA_ENABLE_DATATYPES_ALL "Generate all datatypes for namespace zero (uses more binary space)" ON)
 
 option(UA_ENABLE_JSON_ENCODING_LEGACY "Use the old JSON encoding before the v1.05 spec" OFF)
@@ -906,6 +910,7 @@ set(lib_sources ${PROJECT_SOURCE_DIR}/src/ua_types.c
                 ${PROJECT_SOURCE_DIR}/src/server/ua_server_ns0.c
                 ${PROJECT_SOURCE_DIR}/src/server/ua_server_ns0_diagnostics.c
                 ${PROJECT_SOURCE_DIR}/src/server/ua_server_ns0_gds.c
+                ${PROJECT_SOURCE_DIR}/src/server/ua_server_audit.c
                 ${PROJECT_SOURCE_DIR}/src/server/ua_server_config.c
                 ${PROJECT_SOURCE_DIR}/src/server/ua_server_binary.c
                 ${PROJECT_SOURCE_DIR}/src/server/ua_server_utils.c

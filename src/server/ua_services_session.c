@@ -77,6 +77,7 @@ void
 UA_Session_remove(UA_Server *server, UA_Session *session,
                   UA_ShutdownReason shutdownReason) {
     UA_LOCK_ASSERT(&server->serviceMutex);
+    UA_AUDIT(auditSessionEnd(server, session, shutdownReason));
 
     /* When the session times out, detach
      * subscriptions so they can be recovered via TransferSubscriptions. */
@@ -1403,5 +1404,7 @@ Service_Cancel(UA_Server *server, UA_Session *session,
     }
 #endif
 
+    UA_AUDIT(auditCancel(server, session, request->requestHandle,
+                         response->responseHeader.serviceResult));
     return true;
 }
