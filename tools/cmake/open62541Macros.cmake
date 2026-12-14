@@ -164,7 +164,7 @@ endfunction()
 function(ua_generate_datatypes)
     find_package(Python3 REQUIRED)
     set(options BUILTIN INTERNAL AUTOLOAD GEN_DOC)
-    set(oneValueArgs NAME TARGET_SUFFIX TARGET_PREFIX OUTPUT_DIR FILE_XML FILE_CSV EXPORT_MACRO)
+    set(oneValueArgs NAME TARGET_SUFFIX TARGET_PREFIX OUTPUT_DIR FILE_XML FILE_DEFINITIONS_XML FILE_CSV EXPORT_MACRO)
     set(multiValueArgs FILES_BSD IMPORT_BSD FILES_SELECTED)
     cmake_parse_arguments(UA_GEN_DT "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN} )
 
@@ -235,6 +235,11 @@ function(ua_generate_datatypes)
         set(FILE_XML "--xml=${UA_GEN_DT_FILE_XML}")
     endif()
 
+    set(FILE_DEFINITIONS_XML "")
+    if(UA_GEN_DT_FILE_DEFINITIONS_XML)
+        set(FILE_DEFINITIONS_XML "--definitions-xml=${UA_GEN_DT_FILE_DEFINITIONS_XML}")
+    endif()
+
     set(EXPORT_MACRO_ARG "")
     if(UA_GEN_DT_EXPORT_MACRO)
         set(EXPORT_MACRO_ARG "--export-macro=${UA_GEN_DT_EXPORT_MACRO}")
@@ -247,6 +252,7 @@ function(ua_generate_datatypes)
                                ${BSD_FILES_TMP}
                                ${IMPORT_BSD_TMP}
                                ${FILE_XML}
+                               ${FILE_DEFINITIONS_XML}
                                --type-csv=${UA_GEN_DT_FILE_CSV}
                                ${UA_GEN_DT_NO_BUILTIN}
                                ${UA_GEN_DT_INTERNAL_ARG}
@@ -259,6 +265,7 @@ function(ua_generate_datatypes)
                                ${open62541_TOOLS_DIR}/nodeset_compiler/type_parser.py
                                ${UA_GEN_DT_FILES_BSD}
                                ${UA_GEN_DT_FILE_XML}
+                               ${UA_GEN_DT_FILE_DEFINITIONS_XML}
                                ${UA_GEN_DT_FILE_CSV}
                                ${UA_GEN_DT_FILES_SELECTED})
 

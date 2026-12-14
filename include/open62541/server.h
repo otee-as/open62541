@@ -96,6 +96,12 @@ UA_Server_delete(UA_Server *server);
 UA_EXPORT UA_ServerConfig *
 UA_Server_getConfig(UA_Server *server);
 
+/* The RequestHeader of the Service being processed (OPC 10000-4 7.33), so a
+ * Method callback can read its AdditionalHeader or AuditEntryId. NULL outside
+ * a Service, and always NULL without UA_ENABLE_AUDITING. */
+UA_EXPORT const UA_RequestHeader *
+UA_Server_getRequestHeader(UA_Server *server);
+
 /* Get the current server lifecycle state */
 UA_EXPORT UA_LifecycleState
 UA_Server_getLifecycleState(UA_Server *server);

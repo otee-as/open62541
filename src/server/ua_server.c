@@ -103,6 +103,16 @@ UA_Server_getConfig(UA_Server *server) {
     return &server->config;
 }
 
+const UA_RequestHeader *
+UA_Server_getRequestHeader(UA_Server *server) {
+#ifdef UA_ENABLE_AUDITING
+    return server->auditRequest;
+#else
+    (void)server;
+    return NULL;
+#endif
+}
+
 UA_StatusCode
 getNamespaceByName(UA_Server *server, const UA_String namespaceUri,
                    size_t *foundIndex) {
