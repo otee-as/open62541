@@ -33,6 +33,15 @@ parser.add_argument('-x', '--xml',
                     default=[],
                     help='NodeSet XML file.')
 
+parser.add_argument('--definitions-xml',
+                    metavar="<nodeSetXML>",
+                    type=argparse.FileType('rb'),
+                    action='append',
+                    dest="definitions_xml",
+                    default=[],
+                    help='NodeSet XML whose DataTypeDefinitions mark the optional structure fields. '
+                         'Unlike --xml, nothing else is read from it.')
+
 parser.add_argument('--namespaceMap',
                     metavar="<namespaceMap>",
                     type=str,
@@ -685,7 +694,7 @@ for m in args.namespace_map:
 parser = CSVBSDTypeParser(args.opaque_map, args.selected_types,
                           args.no_builtin, outname, args.import_bsd,
                           args.type_bsd, args.type_csv, args.type_xml,
-                          namespaceMap)
+                          namespaceMap, args.definitions_xml)
 parser.create_types()
 
 generator = CGenerator(parser, inname, args.outfile, args.internal, args.gen_doc, namespaceMap, args.export_macro)

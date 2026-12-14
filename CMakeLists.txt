@@ -1322,6 +1322,8 @@ if(UA_NAMESPACE_ZERO STREQUAL "FULL")
 
     # Set the full ns0 nodeset
     list(APPEND UA_NS0_NODESETS Opc.Ua.NodeSet2.xml)
+    # Its DataTypeDefinitions mark optional fields the BSD omits (LogRecord)
+    set(UA_NS0_DEFINITIONS_XML ${UA_SCHEMA_DIR}/Opc.Ua.NodeSet2.xml)
 
     # Check that the submodule was checked out or manually downloaded into the folder
     if(NOT EXISTS ${UA_SCHEMA_DIR}/Opc.Ua.NodeSet2.xml)
@@ -1419,6 +1421,7 @@ include(open62541Macros)
 # standard-defined data types
 ua_generate_datatypes(BUILTIN GEN_DOC NAME "types" TARGET_SUFFIX "types" NAMESPACE_IDX 0
                       FILE_CSV "${UA_NS0_NODEIDS}"
+                      FILE_DEFINITIONS_XML "${UA_NS0_DEFINITIONS_XML}"
                       FILES_BSD "${UA_NS0_TYPES_BSD}"
                       FILES_SELECTED ${UA_NS0_DATATYPES})
 

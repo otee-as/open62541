@@ -377,8 +377,9 @@ class TypeParser():
 
 class CSVBSDTypeParser(TypeParser):
     def __init__(self, opaque_map, selected_types, no_builtin, outname,
-                 existing_bsd, type_bsd, type_csv, type_xml, namespaceIndexMap):
+                 existing_bsd, type_bsd, type_csv, type_xml, namespaceIndexMap, definitions_xml=()):
         TypeParser.__init__(self, opaque_map, selected_types, no_builtin, outname, namespaceIndexMap)
+        self.definitions_xml = definitions_xml # NodeSets whose DataTypeDefinitions mark optional fields
         self.existing_bsd = existing_bsd # bsd files with existing types that shall not be printed again
         self.existing_types_array = set() # existing TYPE_ARRAY from existing_bsd
         self.type_bsd = type_bsd # bsd files with new types
@@ -411,6 +412,9 @@ class CSVBSDTypeParser(TypeParser):
         for f in self.type_bsd:
             self.parseTypeDefinitions(self.outname, f)
 
+        for f in self.definitions_xml:
+            self.applyOptionalFields(f)
+
         # create a lookup table with symbolicNames
         table = {}
         for f in self.type_xml:
@@ -419,6 +423,32 @@ class CSVBSDTypeParser(TypeParser):
         # extend the type definitions with nodeids, etc. from the csv file
         for f in self.type_csv:
             self.parseTypeDescriptions(f, table)
+
+    def applyOptionalFields(self, f):
+        """Mark the members a NodeSet DataTypeDefinition declares IsOptional.
+
+        The DataTypeDefinition decides the encoding (OPC 10000-3 §8.48,
+        OPC 10000-6 §5.2.7); the deprecated BSD can leave the EncodingMask out,
+        as Opc.Ua.Types.bsd does for LogRecord. Only types generated here change.
+        """
+        uans = "{http://opcfoundation.org/UA/2011/03/UANodeSet.xsd}"
+        for d in etree.parse(f).getroot().iter(uans + "Definition"):
+            optional = set()
+            for field in d.findall(uans + "Field"):
+                if field.get("IsOptional") == "true":
+                    name = field.get("Name")
+                    optional.add(name[:1].lower() + name[1:])
+            if not optional:
+                continue
+            name = d.get("Name").split(":")[-1]
+            for ns in self.types:
+                t = self.types[ns].get(name)
+                if not isinstance(t, StructType) or t.is_union or t.outname != self.outname:
+                    continue
+                for m in t.members:
+                    if m.name in optional:
+                        m.is_optional = True
+                        t.pointerfree = False
 
     def createSymbolicNameTable(self, f):
         table = {}
