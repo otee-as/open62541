@@ -7,6 +7,13 @@
 
 #include "ua_filestore_common.h"
 
+#ifndef UA_ARCHITECTURE_WIN32
+#include <fcntl.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #ifdef UA_ENABLE_ENCRYPTION
 
 #if defined(UA_ARCHITECTURE_POSIX) || defined(UA_ARCHITECTURE_WIN32) || defined(__APPLE__)
@@ -62,8 +69,23 @@ UA_StatusCode
 writeByteStringToFile(const char *const path, const UA_ByteString *data) {
     UA_StatusCode retval = UA_STATUSCODE_GOOD;
 
-    /* Open the file */
-    UA_FILE *fp = UA_fopen(path, "wb");
+    /* Open the file. A private key is the server's identity: owner-only from
+     * creation on, whatever the umask, never readable for a moment. */
+    UA_FILE *fp = NULL;
+#ifndef UA_ARCHITECTURE_WIN32
+    size_t n = strlen(path);
+    if(n > 4 && strcmp(path + n - 4, ".key") == 0) {
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if(fd >= 0 && fchmod(fd, 0600) != 0) { /* an existing file keeps its mode through open() */
+            close(fd);
+            fd = -1;
+        }
+        fp = (fd >= 0) ? fdopen(fd, "wb") : NULL;
+        if(fd >= 0 && !fp)
+            close(fd);
+    } else
+#endif
+        fp = UA_fopen(path, "wb");
     if(!fp)
         return UA_STATUSCODE_BADINTERNALERROR;
 

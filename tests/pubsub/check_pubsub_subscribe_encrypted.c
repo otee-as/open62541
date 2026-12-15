@@ -742,9 +742,10 @@ START_TEST(RejectReplayNonce) {
      * validation must apply before a history entry is accepted. */
     nm.publisherId.id.uint16++;
     ck_assert_uint_eq(UA_ReaderGroup_checkReplay(&rg, &nm), UA_STATUSCODE_GOOD);
+    /* A verified frame under another token starts that token's history (OTee
+     * fork: the previous or next key is accepted, Part 14 9.1.3.3) */
     nm.securityHeader.securityTokenId++;
-    ck_assert_uint_eq(UA_ReaderGroup_checkReplay(&rg, &nm),
-                      UA_STATUSCODE_BADSECURITYCHECKSFAILED);
+    ck_assert_uint_eq(UA_ReaderGroup_checkReplay(&rg, &nm), UA_STATUSCODE_GOOD);
     nm.securityHeader.securityTokenId = rg.securityTokenId;
     nm.securityHeader.messageNonceSize = 7;
     ck_assert_uint_eq(UA_ReaderGroup_checkReplay(&rg, &nm),
@@ -856,6 +857,35 @@ START_TEST(ReplayHistory_evictsOwnedString) {
         UA_PublisherId_clear(&rg.replayHistory[i].publisherId);
 } END_TEST
 
+/* The previous or next token keeps its own sequence (OTee fork) */
+START_TEST(AnotherTokenKeepsItsOwnHistory) {
+    UA_ReaderGroup rg;
+    memset(&rg, 0, sizeof(rg));
+    rg.securityTokenId = 7;
+
+    UA_NetworkMessage nm;
+    memset(&nm, 0, sizeof(nm));
+    nm.securityEnabled = true;
+    nm.publisherIdEnabled = true;
+    nm.publisherId.idType = UA_PUBLISHERIDTYPE_UINT16;
+    nm.publisherId.id.uint16 = PUBLISHER_ID;
+    nm.securityHeader.messageNonceSize = 8;
+    nm.securityHeader.securityTokenId = 7;
+    nm.securityHeader.messageNonce[4] = 5;
+    ck_assert_uint_eq(UA_ReaderGroup_checkReplay(&rg, &nm), UA_STATUSCODE_GOOD);
+
+    nm.securityHeader.securityTokenId = 8;
+    nm.securityHeader.messageNonce[4] = 1;
+    ck_assert_uint_eq(UA_ReaderGroup_checkReplay(&rg, &nm), UA_STATUSCODE_GOOD);
+    ck_assert_uint_eq(UA_ReaderGroup_checkReplay(&rg, &nm),
+                      UA_STATUSCODE_BADSECURITYCHECKSFAILED);
+
+    nm.securityHeader.securityTokenId = 7;
+    nm.securityHeader.messageNonce[4] = 5;
+    ck_assert_uint_eq(UA_ReaderGroup_checkReplay(&rg, &nm),
+                      UA_STATUSCODE_BADSECURITYCHECKSFAILED);
+} END_TEST
+
 int main(void) {
 
     /*Test case to run both publisher and subscriber */
@@ -876,6 +906,7 @@ int main(void) {
 
     TCase *tc_replay = tcase_create("Replay protection");
     tcase_add_test(tc_replay, RejectReplayNonce);
+    tcase_add_test(tc_replay, AnotherTokenKeepsItsOwnHistory);
     tcase_add_loop_test(tc_replay, ReplayHistory_publisherTypes,
                         UA_PUBLISHERIDTYPE_BYTE, UA_PUBLISHERIDTYPE_STRING + 1);
     tcase_add_test(tc_replay, ReplayHistory_evictsOwnedString);

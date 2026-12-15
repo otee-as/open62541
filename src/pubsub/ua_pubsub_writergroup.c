@@ -144,7 +144,7 @@ writerGroupAttachSKSKeystorage(UA_PubSubManager *psm, UA_WriterGroup *wg) {
     /* Initialize the KeyStorage */
     UA_StatusCode res =
         UA_PubSubKeyStorage_init(psm, wg->keyStorage, &wg->config.securityGroupId,
-                                 wg->config.securityPolicy, 0, 0);
+                                 wg->config.securityPolicy, 1, 0); /* the previous key decodes a late frame (OTee fork) */
     if(res != UA_STATUSCODE_GOOD) {
         UA_PubSubKeyStorage_delete(psm, wg->keyStorage);
         wg->keyStorage = NULL;

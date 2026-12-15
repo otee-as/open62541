@@ -684,7 +684,20 @@ browseReferencTargetCallback(void *context, UA_ReferenceTarget *t) {
         UA_NODESTORE_RELEASE(bc->server, target);
         return NULL;
     }
-    
+
+    /* A target the session may not browse is not listed either. Without this
+     * a hidden node's NodeId and BrowseName leak through its parent. */
+    if(bc->session != &bc->server->adminSession) {
+        UA_NodeId targetId = UA_NodePointer_toNodeId(t->targetId);
+        if(!bc->server->config.accessControl.
+           allowBrowseNode(bc->server, &bc->server->config.accessControl,
+                           &bc->session->sessionId, bc->session->context,
+                           &targetId, target->head.context)) {
+            UA_NODESTORE_RELEASE(bc->server, target);
+            return NULL;
+        }
+    }
+
     /* Reached maxrefs. Return the "abort" signal. */
     if(bc->rr.size >= cp->maxReferences) {
         UA_NODESTORE_RELEASE(bc->server, target);

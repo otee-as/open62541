@@ -192,6 +192,9 @@ archiveOthers(const char *dir, const char *keep) {
             break;
         }
         (void)UA_mkdir(archive, 0700);
+#ifndef _WIN32
+        (void)chmod(from, 0600); /* an operator-supplied key may have come in 0644 (OTee fork) */
+#endif
         if(rename(from, to) != 0) {
             res = UA_STATUSCODE_BADINTERNALERROR;
             break;
@@ -644,6 +647,15 @@ updateCertificate_filestore(UA_SecurityPolicy *sp,
      * next start finds a certificate without its key. */
     UA_ByteString key = newPrivateKey;
     UA_ByteString current = UA_BYTESTRING_NULL;
+    /* Policies sharing the store: one already wrote this certificate and its key */
+    if(readCurrentPrivateKey(pc->storePath, &newCertificate, &current) == UA_STATUSCODE_GOOD) {
+        UA_ByteString_memZero(&current);
+        UA_ByteString_clear(&current);
+        UA_ByteString_memZero(&pc->csrPrivateKey);
+        UA_ByteString_clear(&pc->csrPrivateKey);
+        UA_ByteString_clear(&localCertificateTmp);
+        return UA_STATUSCODE_GOOD;
+    }
     if(key.length == 0 && pc->csrPrivateKey.length > 0) {
         key = pc->csrPrivateKey;
     } else if(key.length == 0) {
@@ -673,12 +685,13 @@ createSigningRequest_filestore(UA_SecurityPolicy *sp,
                                UA_ByteString *newPrivateKey) {
     Filestore_Context *pc = (Filestore_Context *) sp->policyContext;
     UA_SecurityPolicy *isp = pc->innerPolicy;
+    /* A CSR that keeps the current key must not pair a later certificate with an older CSR's key */
+    UA_ByteString_memZero(&pc->csrPrivateKey);
+    UA_ByteString_clear(&pc->csrPrivateKey);
     UA_StatusCode res =
         isp->createSigningRequest(isp, subjectName, nonce, params, csr, newPrivateKey);
     /* Every policy of the group sees the same generated key; keep one copy */
     if(res == UA_STATUSCODE_GOOD && newPrivateKey && newPrivateKey->length > 0) {
-        UA_ByteString_memZero(&pc->csrPrivateKey);
-        UA_ByteString_clear(&pc->csrPrivateKey);
         res = UA_ByteString_copy(newPrivateKey, &pc->csrPrivateKey);
     }
     return res;

@@ -297,16 +297,18 @@ auditCancel(UA_Server *server, UA_Session *session, UA_UInt32 requestHandle,
  * an audit Event. A value a Session could not read itself, and the arguments
  * of a Method that moves key material, never enter one. */
 static UA_Boolean
-readableBy(UA_Server *server, UA_Session *session, const UA_NodeId *nodeId) {
-    UA_ReadValueId rvi;
-    UA_ReadValueId_init(&rvi);
-    rvi.nodeId = *nodeId;
-    rvi.attributeId = UA_ATTRIBUTEID_USERACCESSLEVEL;
-    UA_DataValue dv = readWithSession(server, session, &rvi, UA_TIMESTAMPSTORETURN_NEITHER);
-    UA_Boolean ok = dv.hasValue &&
-        UA_Variant_hasScalarType(&dv.value, &UA_TYPES[UA_TYPES_BYTE]) &&
-        (*(UA_Byte*)dv.value.data & UA_ACCESSLEVELMASK_READ);
-    UA_DataValue_clear(&dv);
+readableByAnyone(UA_Server *server, const UA_NodeId *nodeId) {
+    const UA_Node *node = UA_NODESTORE_GET(server, nodeId);
+    if(!node)
+        return false;
+    UA_Boolean ok = false;
+    if(node->head.nodeClass == UA_NODECLASS_VARIABLE) {
+        /* No Session: the AccessControl answers for one holding no Role */
+        UA_Byte user = server->config.accessControl.getUserAccessLevel(
+            server, &server->config.accessControl, NULL, NULL, nodeId, node->head.context);
+        ok = (node->variableNode.accessLevel & user & UA_ACCESSLEVELMASK_READ) != 0;
+    }
+    UA_NODESTORE_RELEASE(server, node);
     return ok;
 }
 
@@ -318,15 +320,34 @@ static const UA_UInt32 secretMethods[] = {
     UA_NS0ID_SERVERCONFIGURATION_GETREJECTEDLIST
 };
 
+/* Role management names who holds which Role, which only a SecurityAdmin
+ * reads (Part 18 4.4.1). Every Role has its own instance of these Methods, and
+ * a Role added at runtime gets new ones, so they are known by BrowseName. */
+static const char *secretRoleMethods[] = {
+    "AddIdentity", "RemoveIdentity", "AddApplication", "RemoveApplication",
+    "AddEndpoint", "RemoveEndpoint", "AddRole", "RemoveRole"
+};
+
 static UA_Boolean
-carriesSecrets(const UA_NodeId *methodId) {
-    if(methodId->namespaceIndex != 0 || methodId->identifierType != UA_NODEIDTYPE_NUMERIC)
-        return false;
-    for(size_t i = 0; i < sizeof(secretMethods) / sizeof(secretMethods[0]); i++) {
-        if(methodId->identifier.numeric == secretMethods[i])
-            return true;
+carriesSecrets(UA_Server *server, const UA_NodeId *methodId) {
+    if(methodId->namespaceIndex == 0 && methodId->identifierType == UA_NODEIDTYPE_NUMERIC) {
+        for(size_t i = 0; i < sizeof(secretMethods) / sizeof(secretMethods[0]); i++) {
+            if(methodId->identifier.numeric == secretMethods[i])
+                return true;
+        }
     }
-    return false;
+    const UA_Node *node = UA_NODESTORE_GET(server, methodId);
+    if(!node)
+        return false;
+    UA_Boolean secret = false;
+    if(node->head.browseName.namespaceIndex == 0) {
+        for(size_t i = 0; i < sizeof(secretRoleMethods) / sizeof(secretRoleMethods[0]); i++) {
+            UA_String n = UA_STRING((char*)(uintptr_t)secretRoleMethods[i]);
+            secret = secret || UA_String_equal(&node->head.browseName.name, &n);
+        }
+    }
+    UA_NODESTORE_RELEASE(server, node);
+    return secret;
 }
 
 void
@@ -337,9 +358,10 @@ auditWrite(UA_Server *server, UA_Session *session, const UA_WriteValue *wv,
     UA_KeyValueMap map = UA_KEYVALUEMAP_NULL;
     UA_Variant none;
     UA_Variant_init(&none);
-    /* A Value the writer may not read is not published on its behalf */
+    /* Every subscriber sees the Event: a Value is published only if a Session
+     * with no Role could read it, whoever wrote it and however the write ended */
     UA_Boolean show = wv->attributeId != UA_ATTRIBUTEID_VALUE ||
-        readableBy(server, session, &wv->nodeId);
+        readableByAnyone(server, &wv->nodeId);
     setField(&map, "/AttributeId", &wv->attributeId, &UA_TYPES[UA_TYPES_UINT32]);
     setField(&map, "/IndexRange", &wv->indexRange, &UA_TYPES[UA_TYPES_STRING]);
     UA_KeyValueMap_set(&map, UA_QUALIFIEDNAME(0, "/NewValue"),
@@ -359,7 +381,7 @@ auditCall(UA_Server *server, UA_Session *session,
     UA_KeyValueMap map = UA_KEYVALUEMAP_NULL;
     setField(&map, "/MethodId", &request->methodId, &UA_TYPES[UA_TYPES_NODEID]);
     /* Who called what and how it ended is the audit; the key material is not */
-    UA_Boolean secret = carriesSecrets(&request->methodId);
+    UA_Boolean secret = carriesSecrets(server, &request->methodId);
     setArrayField(&map, "/InputArguments", secret ? NULL : request->inputArguments,
                   secret ? 0 : request->inputArgumentsSize, &UA_TYPES[UA_TYPES_VARIANT]);
     setArrayField(&map, "/OutputArguments", secret ? NULL : result->outputArguments,

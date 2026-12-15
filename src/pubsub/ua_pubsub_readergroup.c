@@ -84,7 +84,7 @@ readerGroupAttachSKSKeystorage(UA_PubSubManager *psm, UA_ReaderGroup *rg) {
     /* Initialize the KeyStorage */
     UA_StatusCode res =
         UA_PubSubKeyStorage_init(psm, rg->keyStorage, &rg->config.securityGroupId,
-                                 rg->config.securityPolicy, 0, 0);
+                                 rg->config.securityPolicy, 1, 0); /* the previous key decodes a late frame (OTee fork) */
     if(res != UA_STATUSCODE_GOOD) {
         UA_PubSubKeyStorage_delete(psm, rg->keyStorage);
         rg->keyStorage = NULL;
@@ -240,6 +240,13 @@ UA_ReaderGroup_remove(UA_PubSubManager *psm, UA_ReaderGroup *rg) {
         sp->deleteGroupContext(sp, rg->securityPolicyContext);
         rg->securityPolicyContext = NULL;
     }
+#ifdef UA_ENABLE_PUBSUB_SKS
+    if(rg->config.securityPolicy && rg->otherPolicyContext) {
+        rg->config.securityPolicy->deleteGroupContext(rg->config.securityPolicy,
+                                                       rg->otherPolicyContext);
+        rg->otherPolicyContext = NULL;
+    }
+#endif
 
 #ifdef UA_ENABLE_PUBSUB_SKS
     if(rg->keyStorage) {
@@ -669,9 +676,12 @@ UA_ReaderGroup_checkReplay(UA_ReaderGroup *readerGroup,
                            const UA_NetworkMessage *nm) {
     if(!nm->securityEnabled)
         return UA_STATUSCODE_GOOD;
-    if(nm->securityHeader.securityTokenId != readerGroup->securityTokenId ||
-       nm->securityHeader.messageNonceSize < 8)
+    if(nm->securityHeader.messageNonceSize < 8)
         return UA_STATUSCODE_BADSECURITYCHECKSFAILED;
+    /* Any token whose key verified the message is accepted: around a rollover
+     * the previous or next key is expected (Part 14 9.1.3.3). The history is
+     * kept per token, so each token's sequence is checked on its own (OTee
+     * fork). */
 
     /* The final four nonce bytes contain the little-endian sequence number. */
     const UA_Byte *nonce = &nm->securityHeader.messageNonce[4];
@@ -788,6 +798,31 @@ needsValidation(const UA_Logger *logger,
     return retval;
 }
 
+#ifdef UA_ENABLE_PUBSUB_SKS
+/* The context for a frame under another token than the current one: the
+ * previous or a future key still held, cached until the token changes. NULL
+ * when the key is no longer held (OTee fork) */
+static void *
+otherTokenContext(UA_ReaderGroup *rg, UA_PubSubSecurityPolicy *sp, UA_UInt32 tokenId) {
+    if(rg->otherPolicyContext && rg->otherTokenId == tokenId)
+        return rg->otherPolicyContext;
+    if(!rg->keyStorage)
+        return NULL;
+    UA_ByteString sk, ek, kn;
+    if(UA_PubSubKeyStorage_splitKey(rg->keyStorage,
+           UA_PubSubKeyStorage_getKeyByKeyId(rg->keyStorage, tokenId),
+           &sk, &ek, &kn) != UA_STATUSCODE_GOOD)
+        return NULL;
+    UA_StatusCode res = rg->otherPolicyContext ?
+        sp->setSecurityKeys(sp, rg->otherPolicyContext, &sk, &ek, &kn) :
+        sp->newGroupContext(sp, &sk, &ek, &kn, &rg->otherPolicyContext);
+    if(res != UA_STATUSCODE_GOOD)
+        return NULL;
+    rg->otherTokenId = tokenId;
+    return rg->otherPolicyContext;
+}
+#endif
+
 UA_StatusCode
 verifyAndDecryptNetworkMessage(const UA_Logger *logger, UA_ByteString buffer,
                                Ctx *ctx, UA_NetworkMessage *nm, UA_ReaderGroup *rg) {
@@ -813,6 +848,10 @@ verifyAndDecryptNetworkMessage(const UA_Logger *logger, UA_ByteString buffer,
                        "is enabled to sign and/or encrypt");
 
     void *cc = rg->securityPolicyContext;
+#ifdef UA_ENABLE_PUBSUB_SKS
+    if(cc && nm->securityHeader.securityTokenId != rg->securityTokenId)
+        cc = otherTokenContext(rg, sp, nm->securityHeader.securityTokenId);
+#endif
     UA_CHECK_MEM_ERROR(cc, return UA_STATUSCODE_BADINVALIDARGUMENT,
                        logger, UA_LOGCATEGORY_PUBSUB,
                        "PubSub receive. securityPolicyContext must be initialized "
