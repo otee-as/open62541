@@ -511,6 +511,10 @@ struct UA_ReaderGroup {
     void *securityPolicyContext;
 #ifdef UA_ENABLE_PUBSUB_SKS
     UA_PubSubKeyStorage *keyStorage;
+    /* A frame names its key by SecurityTokenId (Part 14 5.4.5.4), so around a
+     * rollover the other side's token is decoded too (OTee fork) */
+    UA_UInt32 otherTokenId;
+    void *otherPolicyContext;
 #endif
 };
 

@@ -508,6 +508,18 @@ Operation_CreateMonitoredItem(UA_Server *server, UA_Session *session,
             return;
         }
         UA_Byte eventNotifierValue = *((UA_Byte *)v.value.data);
+        if(session != &server->adminSession &&
+           server->config.accessControl.allowReceiveEvents) {
+            void *nodeContext = NULL;
+            getNodeContext(server, request->itemToMonitor.nodeId, &nodeContext);
+            if(!server->config.accessControl.allowReceiveEvents(
+                   server, &server->config.accessControl, &session->sessionId,
+                   session->context, &request->itemToMonitor.nodeId, nodeContext)) {
+                result->statusCode = UA_STATUSCODE_BADUSERACCESSDENIED;
+                UA_DataValue_clear(&v);
+                return;
+            }
+        }
         if((eventNotifierValue & 0x01) != 1) {
             result->statusCode = UA_STATUSCODE_BADNOTSUPPORTED;
             UA_LOG_INFO_SUBSCRIPTION(server->config.logging, cmc->sub,

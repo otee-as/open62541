@@ -264,6 +264,13 @@ UA_PubSubKeyStorage_setCurrentKey(UA_PubSubKeyStorage *keyStorage,
  * @param keyId the identifier of the Key
  * @return NULL or the found item
  */
+/* Split one stored key into its signing key, encrypting key and KeyNonce,
+ * which point into the item (OTee fork) */
+UA_StatusCode
+UA_PubSubKeyStorage_splitKey(UA_PubSubKeyStorage *ks, const UA_PubSubKeyListItem *item,
+                             UA_ByteString *signingKey, UA_ByteString *encryptingKey,
+                             UA_ByteString *keyNonce);
+
 UA_PubSubKeyListItem *
 UA_PubSubKeyStorage_getKeyByKeyId(UA_PubSubKeyStorage *keyStorage,
                                   const UA_UInt32 keyId);

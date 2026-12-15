@@ -51,10 +51,33 @@ UA_PubSubKeyStorage_clearKeyList(UA_PubSubKeyStorage *ks) {
     UA_PubSubKeyListItem *item, *item_tmp;
     TAILQ_FOREACH_SAFE(item, &ks->keyList, keyListEntry, item_tmp) {
         TAILQ_REMOVE(&ks->keyList, item, keyListEntry);
+        UA_ByteString_memZero(&item->key); /* no key outlives its use in memory (OTee fork) */
         UA_ByteString_clear(&item->key);
         UA_free(item);
     }
     ks->keyListSize = 0;
+    ks->currentItem = NULL;
+}
+
+/* Keep at most maxPastKeyCount keys before the current one, zeroed when dropped
+ * (OTee fork): one key a KeyLifetime would otherwise accumulate forever */
+static void
+UA_PubSubKeyStorage_prunePast(UA_PubSubKeyStorage *ks) {
+    if(!ks->currentItem)
+        return;
+    size_t past = 0;
+    for(UA_PubSubKeyListItem *i = TAILQ_FIRST(&ks->keyList); i && i != ks->currentItem;
+        i = TAILQ_NEXT(i, keyListEntry))
+        past++;
+    while(past > ks->maxPastKeyCount) {
+        UA_PubSubKeyListItem *old = TAILQ_FIRST(&ks->keyList);
+        TAILQ_REMOVE(&ks->keyList, old, keyListEntry);
+        UA_ByteString_memZero(&old->key);
+        UA_ByteString_clear(&old->key);
+        UA_free(old);
+        ks->keyListSize--;
+        past--;
+    }
 }
 
 void
@@ -62,7 +85,7 @@ UA_PubSubKeyStorage_delete(UA_PubSubManager *psm, UA_PubSubKeyStorage *ks) {
     UA_LOCK_ASSERT(&psm->sc.server->serviceMutex);
 
     /* Remove callback */
-    if(!ks->callBackId) {
+    if(ks->callBackId) {
         removeCallback(psm->sc.server, ks->callBackId);
         ks->callBackId = 0;
     }
@@ -182,11 +205,19 @@ splitCurrentKeyMaterial(UA_PubSubKeyStorage *ks, UA_ByteString *signingKey,
                         UA_ByteString *encryptingKey, UA_ByteString *keyNonce) {
     if(!ks)
         return UA_STATUSCODE_BADNOTFOUND;
-    if(!ks->policy)
+    return UA_PubSubKeyStorage_splitKey(ks, ks->currentItem, signingKey,
+                                        encryptingKey, keyNonce);
+}
+
+UA_StatusCode
+UA_PubSubKeyStorage_splitKey(UA_PubSubKeyStorage *ks, const UA_PubSubKeyListItem *item,
+                             UA_ByteString *signingKey, UA_ByteString *encryptingKey,
+                             UA_ByteString *keyNonce) {
+    if(!ks->policy || !item)
         return UA_STATUSCODE_BADINTERNALERROR;
 
     UA_PubSubSecurityPolicy *policy = ks->policy;
-    UA_ByteString key = ks->currentItem->key;
+    UA_ByteString key = item->key;
 
     /* Check the main key length is the same according to policy */
     if(key.length != policy->nonceLength)
@@ -343,6 +374,7 @@ UA_PubSubKeyStorage_keyRolloverCallback(UA_PubSubManager *psm, UA_PubSubKeyStora
     if(ks->currentItem != TAILQ_LAST(&ks->keyList, keyListItems)) {
         ks->currentItem = TAILQ_NEXT(ks->currentItem, keyListEntry);
         ks->currentTokenId = ks->currentItem->keyID;
+        UA_PubSubKeyStorage_prunePast(ks);
         retval = UA_PubSubKeyStorage_activateKeyToChannelContext(psm, UA_NODEID_NULL,
                                                                  ks->securityGroupID);
         if(retval != UA_STATUSCODE_GOOD) {
@@ -701,6 +733,7 @@ setSecurityKeys(UA_Server *server, const UA_String securityGroupId,
             UA_STATUSCODE_GOOD : UA_STATUSCODE_BADOUTOFMEMORY;
     }
     UA_PubSubKeyStorage_setCurrentKey(ks, currentTokenId);
+    UA_PubSubKeyStorage_prunePast(ks);
     retval |= UA_PubSubKeyStorage_addSecurityKeys(ks, futureKeySize,
                                                   (UA_ByteString *)(uintptr_t)futureKeys,
                                                   currentTokenId);

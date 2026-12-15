@@ -444,6 +444,16 @@ FileCertStore_setupStorePath(char *directory, char *rootDirectory,
                      "Could not create PKI directory %s (errno %i)", path, errno);
         return UA_STATUSCODE_BADINTERNALERROR;
     }
+#ifndef _WIN32
+    /* The private keys are for this process alone, whatever the umask made of
+     * the directory or an operator left it as (OTee fork) */
+    size_t dl = strlen(directory);
+    if(dl >= 8 && strcmp(directory + dl - 8, "/private") == 0 && chmod(path, 0700) != 0) {
+        UA_LOG_ERROR(logger, UA_LOGCATEGORY_APPLICATION,
+                     "Could not restrict PKI directory %s (errno %i)", path, errno);
+        return UA_STATUSCODE_BADINTERNALERROR;
+    }
+#endif
     return UA_STATUSCODE_GOOD;
 }
 

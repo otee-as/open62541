@@ -113,6 +113,14 @@ struct UA_AccessControl {
                                   const UA_NodeId *sessionId, void *sessionContext,
                                   const UA_NodeId *nodeId, void *nodeContext);
 
+#ifdef UA_ENABLE_SUBSCRIPTIONS_EVENTS
+    /* Allow a Session to monitor the Events of a node. Optional: NULL allows
+     * every Session, as before. Checked when the Event MonitoredItem is made. */
+    UA_Boolean (*allowReceiveEvents)(UA_Server *server, UA_AccessControl *ac,
+                                     const UA_NodeId *sessionId, void *sessionContext,
+                                     const UA_NodeId *nodeId, void *nodeContext);
+#endif
+
 #ifdef UA_ENABLE_SUBSCRIPTIONS
     /* Allow transfer of a subscription to another session. The Server shall
      * validate that the Client of that Session is operating on behalf of the
