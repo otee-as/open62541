@@ -448,10 +448,19 @@ FileCertStore_setupStorePath(char *directory, char *rootDirectory,
     /* The private keys are for this process alone, whatever the umask made of
      * the directory or an operator left it as (OTee fork) */
     size_t dl = strlen(directory);
-    if(dl >= 8 && strcmp(directory + dl - 8, "/private") == 0 && chmod(path, 0700) != 0) {
-        UA_LOG_ERROR(logger, UA_LOGCATEGORY_APPLICATION,
-                     "Could not restrict PKI directory %s (errno %i)", path, errno);
-        return UA_STATUSCODE_BADINTERNALERROR;
+    struct UA_STAT st;
+    if(dl >= 8 && strcmp(directory + dl - 8, "/private") == 0 &&
+       !(UA_stat(path, &st) == 0 && (st.st_mode & 077) == 0) && chmod(path, 0700) != 0) {
+        /* A read-only mount or another owner (a k8s Secret) is the operator's to restrict */
+        if(errno == EROFS || errno == EPERM) {
+            UA_LOG_WARNING(logger, UA_LOGCATEGORY_APPLICATION,
+                           "PKI directory %s is readable by others and cannot be "
+                           "restricted (errno %i)", path, errno);
+        } else {
+            UA_LOG_ERROR(logger, UA_LOGCATEGORY_APPLICATION,
+                         "Could not restrict PKI directory %s (errno %i)", path, errno);
+            return UA_STATUSCODE_BADINTERNALERROR;
+        }
     }
 #endif
     return UA_STATUSCODE_GOOD;

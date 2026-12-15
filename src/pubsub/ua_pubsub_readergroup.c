@@ -207,6 +207,18 @@ UA_ReaderGroup_create(UA_PubSubManager *psm, UA_NodeId connectionId,
     return UA_STATUSCODE_GOOD;
 }
 
+#ifdef UA_ENABLE_PUBSUB_SKS
+/* Drop the cached context of another token, so a key the KeyStorage no longer
+ * holds stops decrypting and leaves memory ([OPCUA-P14] §8.3) (OTee fork) */
+static void
+dropOtherTokenContext(UA_ReaderGroup *rg) {
+    if(rg->config.securityPolicy && rg->otherPolicyContext)
+        rg->config.securityPolicy->deleteGroupContext(rg->config.securityPolicy,
+                                                       rg->otherPolicyContext);
+    rg->otherPolicyContext = NULL;
+}
+#endif
+
 UA_StatusCode
 UA_ReaderGroup_remove(UA_PubSubManager *psm, UA_ReaderGroup *rg) {
     UA_LOCK_ASSERT(&psm->sc.server->serviceMutex);
@@ -241,11 +253,7 @@ UA_ReaderGroup_remove(UA_PubSubManager *psm, UA_ReaderGroup *rg) {
         rg->securityPolicyContext = NULL;
     }
 #ifdef UA_ENABLE_PUBSUB_SKS
-    if(rg->config.securityPolicy && rg->otherPolicyContext) {
-        rg->config.securityPolicy->deleteGroupContext(rg->config.securityPolicy,
-                                                       rg->otherPolicyContext);
-        rg->otherPolicyContext = NULL;
-    }
+    dropOtherTokenContext(rg);
 #endif
 
 #ifdef UA_ENABLE_PUBSUB_SKS
@@ -431,6 +439,9 @@ UA_ReaderGroup_setEncryptionKeys(UA_PubSubManager *psm, UA_ReaderGroup *rg,
         rg->securityTokenId = securityTokenId;
         rg->nonceSequenceNumber = 1;
     }
+#ifdef UA_ENABLE_PUBSUB_SKS
+    dropOtherTokenContext(rg); /* the held keys changed; rebuilt from them on demand */
+#endif
 
     /* Create a new context */
     if(!rg->securityPolicyContext) {
@@ -1207,6 +1218,10 @@ UA_Server_updateReaderGroupConfig(UA_Server *server, const UA_NodeId rgId,
         unlockServer(server);
         return UA_STATUSCODE_BADINTERNALERROR;
     }
+
+#ifdef UA_ENABLE_PUBSUB_SKS
+    dropOtherTokenContext(rg); /* freed by the policy that made it */
+#endif
 
     /* Store the old config */
     UA_ReaderGroupConfig oldConfig = rg->config;
