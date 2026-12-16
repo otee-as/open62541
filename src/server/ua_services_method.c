@@ -370,11 +370,13 @@ Operation_CallMethod(UA_Server *server, UA_Session *session,
      * context */
 #ifdef UA_ENABLE_AUDITING
     server->auditMethodRaised = false;
+    server->auditCallRequest = request;
 #endif
     result->statusCode =
         callWithMethodAndObject(server, session, request,
                                 result, method, object);
 #ifdef UA_ENABLE_AUDITING
+    server->auditCallRequest = NULL;
     /* A Method that audits itself (with a subtype) is not audited twice */
     if(!server->auditMethodRaised)
         auditCall(server, session, request, result);

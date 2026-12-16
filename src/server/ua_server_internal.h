@@ -278,6 +278,7 @@ struct UA_Server {
     /* Set when a Method callback raised an AuditUpdateMethodEventType (or a
      * subtype) itself, so the generic audit of the Call is not doubled */
     UA_Boolean auditMethodRaised;
+    const UA_CallMethodRequest *auditCallRequest; /* the Call being processed */
 #endif
 };
 

@@ -102,6 +102,12 @@ UA_Server_getConfig(UA_Server *server);
 UA_EXPORT const UA_RequestHeader *
 UA_Server_getRequestHeader(UA_Server *server);
 
+/* The CallMethodRequest being processed, so access control that refuses a
+ * Call can audit its InputArguments (OPC 10000-5 Table 33). NULL outside a
+ * Call, and always NULL without UA_ENABLE_AUDITING. */
+UA_EXPORT const UA_CallMethodRequest *
+UA_Server_getCallRequest(UA_Server *server);
+
 /* Get the current server lifecycle state */
 UA_EXPORT UA_LifecycleState
 UA_Server_getLifecycleState(UA_Server *server);

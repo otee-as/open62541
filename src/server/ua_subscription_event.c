@@ -1714,6 +1714,15 @@ createEvent(UA_Server *server, const UA_EventDescription *ed,
                 continue;
             ctx.session = sub->session;
 
+            /* Re-checked per Event: ActivateSession may have changed the
+             * Session's identity since the MonitoredItem was created. */
+            if(sub->session != &server->adminSession &&
+               server->config.accessControl.allowReceiveEvents &&
+               !server->config.accessControl.allowReceiveEvents(
+                   server, &server->config.accessControl, &sub->session->sessionId,
+                   sub->session->context, &node->head.nodeId, node->head.context))
+                continue;
+
             /* Evaluate the where-clause and create a notification */
             res = UA_MonitoredItem_addEvent(mon, &ctx);
             UA_FilterEvalContext_reset(&ctx);

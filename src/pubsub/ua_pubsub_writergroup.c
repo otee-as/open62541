@@ -1198,7 +1198,7 @@ UA_WriterGroup_connectUDPUnicast(UA_PubSubManager *psm, UA_WriterGroup *wg,
 
     /* Set up the connection parameters */
     UA_Boolean listen = false;
-    UA_KeyValuePair kvp[5];
+    UA_KeyValuePair kvp[7];
     UA_KeyValueMap kvm = {4, kvp};
     kvp[0].key = UA_QUALIFIEDNAME(0, "address");
     UA_Variant_setScalar(&kvp[0].value, &address, &UA_TYPES[UA_TYPES_STRING]);
@@ -1212,6 +1212,18 @@ UA_WriterGroup_connectUDPUnicast(UA_PubSubManager *psm, UA_WriterGroup *wg,
         kvp[4].key = UA_QUALIFIEDNAME(0, "interface");
         UA_Variant_setScalar(&kvp[4].value, &addressUrl->networkInterface,
                              &UA_TYPES[UA_TYPES_STRING]);
+        kvm.mapSize++;
+    }
+    /* OTee: the Connection's QoS marks a group's own send channel too (shallow) */
+    const char *qosKeys[2] = {"dscp", "sockpriority"};
+    for(size_t i = 0; i < 2; i++) {
+        UA_QualifiedName qn = UA_QUALIFIEDNAME(0, (char*)(uintptr_t)qosKeys[i]);
+        const UA_Variant *v =
+            UA_KeyValueMap_get(&wg->linkedConnection->config.connectionProperties, qn);
+        if(!v)
+            continue;
+        kvp[kvm.mapSize].key = qn;
+        kvp[kvm.mapSize].value = *v;
         kvm.mapSize++;
     }
 
