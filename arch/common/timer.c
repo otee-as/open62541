@@ -49,8 +49,9 @@ UA_Timer_init(UA_Timer *t) {
     UA_LOCK_INIT(&t->timerMutex);
 }
 
-/* Global variables, only used behind the mutex */
-static UA_DateTime earliest, latest, adjustedNextTime;
+/* Scratch for one addTimer call. Thread-local, because each EventLoop has its
+ * own mutex and two EventLoops may run on two threads at once. */
+static UA_THREAD_LOCAL UA_DateTime earliest, latest, adjustedNextTime;
 
 static void *
 findTimer2Batch(void *context, UA_TimerEntry *compare) {
