@@ -627,6 +627,18 @@ UA_Server_getWriterGroupLastPublishTimestamp(UA_Server *server,
                                              const UA_NodeId wgId,
                                              UA_DateTime *timestamp);
 
+/* OTee: what a WriterGroup did with the NetworkMessages it built, counted
+ * where they are sent. A delta frame with nothing to send is not one. */
+typedef struct {
+    UA_UInt64 sentMessages;   /* handed to the transport */
+    UA_UInt64 failedMessages; /* could not be built, secured or sent */
+    UA_UInt16 sequenceNumber; /* the next NetworkMessage SequenceNumber */
+} UA_WriterGroupCounters;
+
+UA_EXPORT UA_StatusCode UA_THREADSAFE
+UA_Server_getWriterGroupCounters(UA_Server *server, const UA_NodeId wgId,
+                                 UA_WriterGroupCounters *counters);
+
 UA_EXPORT UA_StatusCode UA_THREADSAFE
 UA_Server_removeWriterGroup(UA_Server *server, const UA_NodeId wgId);
 

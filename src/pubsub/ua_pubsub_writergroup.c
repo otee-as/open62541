@@ -623,11 +623,13 @@ sendNetworkMessageBuffer(UA_PubSubManager *psm, UA_WriterGroup *wg,
                             "Sending NetworkMessage failed");
         UA_WriterGroup_setPubSubState(psm, wg, UA_PUBSUBSTATE_ERROR);
         UA_PubSubConnection_setPubSubState(psm, connection, UA_PUBSUBSTATE_ERROR);
+        wg->failedMessages++; /* OTee */
         return;
     }
 
     /* Sending successful - increase the sequence number */
     wg->sequenceNumber++;
+    wg->sentMessages++; /* OTee */
 }
 
 #ifdef UA_ENABLE_JSON_ENCODING
@@ -904,6 +906,7 @@ sendNetworkMessage(UA_PubSubManager *psm, UA_WriterGroup *wg, UA_PubSubConnectio
                             "More DataSetMessages than allowed in "
                             "UA_NETWORKMESSAGE_MAXMESSAGECOUNT");
         UA_WriterGroup_setPubSubState(psm, wg, UA_PUBSUBSTATE_ERROR);
+        wg->failedMessages++; /* OTee */
         return;
     }
 
@@ -928,6 +931,7 @@ sendNetworkMessage(UA_PubSubManager *psm, UA_WriterGroup *wg, UA_PubSubConnectio
                             "PubSub Publish: Could not send a NetworkMessage "
                             "with status code %s", UA_StatusCode_name(res));
         UA_WriterGroup_setPubSubState(psm, wg, UA_PUBSUBSTATE_ERROR);
+        wg->failedMessages++; /* OTee: built or secured; the send counts its own */
     }
 }
 
@@ -1502,6 +1506,25 @@ UA_Server_getWriterGroupLastPublishTimestamp(UA_Server *server,
         return UA_STATUSCODE_BADNOTFOUND;
     }
     *timestamp = wg->lastPublishTimeStamp;
+    unlockServer(server);
+    return UA_STATUSCODE_GOOD;
+}
+
+/* OTee */
+UA_StatusCode
+UA_Server_getWriterGroupCounters(UA_Server *server, const UA_NodeId wgId,
+                                 UA_WriterGroupCounters *counters) {
+    if(!server || !counters)
+        return UA_STATUSCODE_BADINVALIDARGUMENT;
+    lockServer(server);
+    UA_WriterGroup *wg = UA_WriterGroup_find(getPSM(server), wgId);
+    if(!wg) {
+        unlockServer(server);
+        return UA_STATUSCODE_BADNOTFOUND;
+    }
+    counters->sentMessages = wg->sentMessages;
+    counters->failedMessages = wg->failedMessages;
+    counters->sequenceNumber = wg->sequenceNumber;
     unlockServer(server);
     return UA_STATUSCODE_GOOD;
 }
