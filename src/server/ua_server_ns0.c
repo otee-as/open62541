@@ -426,7 +426,7 @@ readStatus(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext,
     return UA_copy(data, value->value.data, value->value.type);
 }
 
-#ifdef UA_GENERATED_NAMESPACE_ZERO
+#ifndef UA_NAMESPACE_ZERO_MINIMAL
 static UA_StatusCode
 readServiceLevel(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext,
                  const UA_NodeId *nodeId, void *nodeContext, UA_Boolean includeSourceTimeStamp,
@@ -582,7 +582,7 @@ readCurrentTime(UA_Server *server, const UA_NodeId *sessionId, void *sessionCont
     return UA_STATUSCODE_GOOD;
 }
 
-#ifdef UA_GENERATED_NAMESPACE_ZERO
+#ifndef UA_NAMESPACE_ZERO_MINIMAL
 static UA_StatusCode
 readOperationLimits(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext,
                         const UA_NodeId *nodeid, void *nodeContext, UA_Boolean includeSourceTimeStamp,
@@ -665,7 +665,7 @@ readMinSamplingInterval(UA_Server *server, const UA_NodeId *sessionId, void *ses
 }
 #endif
 
-#if defined(UA_GENERATED_NAMESPACE_ZERO) && defined(UA_ENABLE_METHODCALLS) && defined(UA_ENABLE_SUBSCRIPTIONS)
+#if !defined(UA_NAMESPACE_ZERO_MINIMAL) && defined(UA_ENABLE_METHODCALLS) && defined(UA_ENABLE_SUBSCRIPTIONS)
 static UA_StatusCode
 resendData(UA_Server *server, const UA_NodeId *sessionId, void *sessionContext,
            const UA_NodeId *methodId, void *methodContext, const UA_NodeId *objectId,
@@ -791,7 +791,7 @@ writeNs0VariableArray(UA_Server *server, UA_UInt32 id, void *v,
     return writeValueAttribute(server, UA_NODEID_NUMERIC(0, id), &var);
 }
 
-#ifdef UA_GENERATED_NAMESPACE_ZERO
+#ifndef UA_NAMESPACE_ZERO_MINIMAL
 static UA_StatusCode
 writeNs0Variable(UA_Server *server, UA_UInt32 id, void *v, const UA_DataType *type) {
     UA_Variant var;
@@ -886,7 +886,9 @@ minimalServerObject(UA_Server *server) {
     return retval;
 }
 
-#else
+#endif
+
+#ifndef UA_NAMESPACE_ZERO_MINIMAL
 
 static void
 addModellingRules(UA_Server *server) {
@@ -990,7 +992,9 @@ configureNS0(UA_Server *server) {
     UA_NodeId currTime = UA_NS0ID(SERVER_SERVERSTATUS_CURRENTTIME);
     retVal |= writeMinimumSamplingIntervalAttribute(server, currTime, 100.0);
 
-#ifdef UA_GENERATED_NAMESPACE_ZERO
+/* A pre-loaded NS0 (UA_NAMESPACE_ZERO=NONE) holds the same nodes as a
+ * generated one and needs the same set-up; only MINIMAL lacks them. */
+#ifndef UA_NAMESPACE_ZERO_MINIMAL
 
     /* ShutDownReason */
     UA_LocalizedText shutdownReason;
@@ -1284,7 +1288,7 @@ configureNS0(UA_Server *server) {
      * Nodeset2.xml. So we add the references manually. */
     addModellingRules(server);
 
-#endif /* UA_GENERATED_NAMESPACE_ZERO */
+#endif /* !UA_NAMESPACE_ZERO_MINIMAL */
 
     return retVal;
 }
@@ -1322,7 +1326,9 @@ connectNS0_dataSources(UA_Server *server) {
     retVal |= setVariableNode_callbackValueSource(server, UA_NS0ID(SERVER_SERVERSTATUS_BUILDINFO_BUILDNUMBER), serverStatus);
     retVal |= setVariableNode_callbackValueSource(server, UA_NS0ID(SERVER_SERVERSTATUS_BUILDINFO_BUILDDATE), serverStatus);
 
-#ifdef UA_GENERATED_NAMESPACE_ZERO
+/* A pre-loaded NS0 (UA_NAMESPACE_ZERO=NONE) holds the same nodes as a
+ * generated one and needs the same set-up; only MINIMAL lacks them. */
+#ifndef UA_NAMESPACE_ZERO_MINIMAL
     /* SecondsTillShutdown */
     retVal |= setVariableNode_callbackValueSource(server, UA_NS0ID(SERVER_SERVERSTATUS_SECONDSTILLSHUTDOWN), serverStatus);
 
@@ -1384,7 +1390,7 @@ connectNS0_dataSources(UA_Server *server) {
     retVal |= setMethodNode_callback(server, UA_NS0ID(SERVER_RESENDDATA), resendData);
 #endif
 
-#endif /* UA_GENERATED_NAMESPACE_ZERO */
+#endif /* !UA_NAMESPACE_ZERO_MINIMAL */
 
     return retVal;
 }
