@@ -57,6 +57,12 @@
 #cmakedefine UA_ENABLE_PUBSUB
 #cmakedefine UA_ENABLE_PUBSUB_FILE_CONFIG
 #cmakedefine UA_ENABLE_PUBSUB_INFORMATIONMODEL
+/* Each ReaderGroup holds this many entries inline, whether or not it is
+ * secured; a PublisherId and SecurityTokenId pair evicted from it loses its
+ * replay protection while that token still verifies. */
+#ifndef UA_PUBSUB_REPLAY_HISTORY_SIZE
+#define UA_PUBSUB_REPLAY_HISTORY_SIZE ${UA_PUBSUB_REPLAY_HISTORY_SIZE}
+#endif
 #cmakedefine UA_ENABLE_DA
 #cmakedefine UA_ENABLE_DIAGNOSTICS
 #cmakedefine UA_ENABLE_HISTORIZING

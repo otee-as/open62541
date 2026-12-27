@@ -494,7 +494,9 @@ UA_DataSetReader_setPubSubState(UA_PubSubManager *psm, UA_DataSetReader *dsr,
 /*                ReaderGroup                 */
 /**********************************************/
 
-#define UA_PUBSUB_REPLAY_HISTORY_SIZE 64
+#if UA_PUBSUB_REPLAY_HISTORY_SIZE < 1
+#error "UA_PUBSUB_REPLAY_HISTORY_SIZE must be at least 1"
+#endif
 
 typedef struct {
     UA_Boolean inUse;

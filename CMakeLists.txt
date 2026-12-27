@@ -340,6 +340,13 @@ mark_as_advanced(UA_ENABLE_DEBUG_SANITIZER)
 # General PubSub setup
 option(UA_ENABLE_PUBSUB "Enable the PubSub protocol" ON)
 
+set(UA_PUBSUB_REPLAY_HISTORY_SIZE 64 CACHE STRING
+    "Sequence numbers a ReaderGroup remembers, one per PublisherId and SecurityTokenId")
+mark_as_advanced(UA_PUBSUB_REPLAY_HISTORY_SIZE)
+if(NOT UA_PUBSUB_REPLAY_HISTORY_SIZE MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "UA_PUBSUB_REPLAY_HISTORY_SIZE must be a positive integer")
+endif()
+
 option(UA_ENABLE_PUBSUB_SKS "Enable Security Key Service support for publisher and subscriber" OFF)
 mark_as_advanced(UA_ENABLE_PUBSUB_SKS)
 if(UA_ENABLE_PUBSUB_SKS)
