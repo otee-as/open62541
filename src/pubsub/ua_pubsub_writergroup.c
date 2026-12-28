@@ -1549,6 +1549,26 @@ UA_Server_setWriterGroupEncryptionKeys(UA_Server *server, const UA_NodeId writer
 }
 
 UA_StatusCode
+UA_Server_clearWriterGroupEncryptionKeys(UA_Server *server, const UA_NodeId writerGroup) {
+    if(!server)
+        return UA_STATUSCODE_BADINVALIDARGUMENT;
+    lockServer(server);
+    UA_PubSubManager *psm = getPSM(server);
+    UA_WriterGroup *wg = UA_WriterGroup_find(psm, writerGroup);
+    UA_StatusCode res = UA_STATUSCODE_BADNOTFOUND;
+    if(wg) {
+        if(wg->config.securityPolicy && wg->securityPolicyContext)
+            wg->config.securityPolicy->deleteGroupContext(wg->config.securityPolicy,
+                                                         wg->securityPolicyContext);
+        wg->securityPolicyContext = NULL;
+        wg->securityTokenId = 0; /* PreOperational while enabled */
+        res = UA_WriterGroup_setPubSubState(psm, wg, wg->head.state);
+    }
+    unlockServer(server);
+    return res;
+}
+
+UA_StatusCode
 UA_Server_updateWriterGroupConfig(UA_Server *server, const UA_NodeId wgId,
                                   const UA_WriterGroupConfig *config) {
     if(!server || !config)
