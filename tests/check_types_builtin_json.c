@@ -2929,6 +2929,34 @@ START_TEST(UA_ViewDescription_json_encode) {
 }
 END_TEST
 
+/* An absent optional field is left out of the object, a present one written */
+START_TEST(UA_LogRecord_optional_fields_json_encode) {
+    UA_LogRecord src;
+    UA_LogRecord_init(&src);
+    src.severity = 100;
+    UA_String name = UA_STRING("dev");
+    src.sourceName = &name;
+
+    const UA_DataType *type = &UA_TYPES[UA_TYPES_LOGRECORD];
+    size_t size = UA_calcSizeJson((void *) &src, type, NULL);
+    ck_assert_uint_gt(size, 0);
+    UA_ByteString buf;
+    UA_ByteString_allocBuffer(&buf, size+1);
+    status s = UA_encodeJson((void *) &src, type, &buf, NULL);
+    ck_assert_int_eq(s, UA_STATUSCODE_GOOD);
+    buf.data[size] = 0; /* zero terminate */
+
+    const char *out = (const char*)buf.data;
+    ck_assert_ptr_nonnull(strstr(out, "\"SourceName\":\"dev\""));
+    ck_assert_ptr_nonnull(strstr(out, "\"Severity\":100"));
+    ck_assert_ptr_null(strstr(out, "EventType"));
+    ck_assert_ptr_null(strstr(out, "SourceNode"));
+    ck_assert_ptr_null(strstr(out, "TraceContext"));
+    ck_assert_ptr_null(strstr(out, "AdditionalData"));
+    UA_ByteString_clear(&buf);
+}
+END_TEST
+
 START_TEST(UA_WriteRequest_json_encode) {
     UA_WriteRequest src;
     UA_WriteRequest_init(&src);
@@ -5630,6 +5658,7 @@ static Suite *testSuite_builtin_json(void) {
 
     tcase_add_test(tc_json_encode, UA_MessageReadResponse_json_encode);
     tcase_add_test(tc_json_encode, UA_ViewDescription_json_encode);
+    tcase_add_test(tc_json_encode, UA_LogRecord_optional_fields_json_encode);
     tcase_add_test(tc_json_encode, UA_WriteRequest_json_encode);
     tcase_add_test(tc_json_encode, UA_VariableAttributes_json_encode);
 

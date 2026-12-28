@@ -654,9 +654,10 @@ ENCODE_JSON(ExtensionObject) {
     }
 
     const UA_DataType *t = src->content.decoded.type;
-    if(t->typeKind == UA_DATATYPEKIND_STRUCTURE) {
+    if(t->typeKind == UA_DATATYPEKIND_STRUCTURE ||
+       t->typeKind == UA_DATATYPEKIND_OPTSTRUCT) {
         /* Write structures in-situ.
-         * TODO: Structures with optional fields and unions */
+         * TODO: Unions */
         ret |= encodeJsonStructureContent(ctx, src->content.decoded.data, t);
     } else {
         /* NON-STANDARD: The standard 1.05 doesn't let us print non-structure
@@ -872,6 +873,26 @@ encodeJsonStructureContent(CtxJson *ctx, const void *src, const UA_DataType *typ
         const UA_DataType *mt = m->memberType;
         if(m->memberName == NULL)
             return UA_STATUSCODE_BADENCODINGERROR;
+        /* An absent optional field is left out of the object. A present one
+         * is held by pointer if a scalar, and as a plain array otherwise. */
+        if(m->isOptional) {
+            ptr += m->padding;
+            size_t length = 0;
+            if(m->isArray) {
+                length = *((const size_t*) ptr);
+                ptr += sizeof (size_t);
+            }
+            const void *data = *(void * const *)ptr;
+            ptr += sizeof (void*);
+            if(!data)
+                continue;
+            ret |= writeJsonKey(ctx, m->memberName);
+            if(m->isArray)
+                ret |= encodeJsonArray(ctx, data, length, mt);
+            else
+                ret |= encodeJsonJumpTable[mt->typeKind](ctx, data, mt);
+            continue;
+        }
         ret |= writeJsonKey(ctx, m->memberName);
         if(!m->isArray) {
             ptr += m->padding;
@@ -933,7 +954,7 @@ const encodeJsonSignature encodeJsonJumpTable[UA_DATATYPEKINDS] = {
     (encodeJsonSignature)encodeJsonNotImplemented, /* Decimal */
     (encodeJsonSignature)Int32_encodeJson, /* Enum */
     (encodeJsonSignature)encodeJsonStructure,
-    (encodeJsonSignature)encodeJsonNotImplemented, /* Structure with optional fields */
+    (encodeJsonSignature)encodeJsonStructure, /* Structure with optional fields */
     (encodeJsonSignature)encodeJsonNotImplemented, /* Union */
     (encodeJsonSignature)encodeJsonNotImplemented /* BitfieldCluster */
 };
