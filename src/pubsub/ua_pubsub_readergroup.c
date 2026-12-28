@@ -725,10 +725,10 @@ verifyAndDecryptNetworkMessage(const UA_Logger *logger, UA_ByteString buffer,
     rv = needsDecryption(logger, rg, nm, securityMode, &doDecrypt);
     if(rv != UA_STATUSCODE_GOOD)
         return rv;
-    rg->securityMismatch = UA_STATUSCODE_GOOD; /* matches again: the next mismatch is news */
-
-    if(!doValidate && !doDecrypt)
+    if(!doValidate && !doDecrypt) {
+        rg->securityMismatch = UA_STATUSCODE_GOOD; /* matches again: the next mismatch is news */
         return UA_STATUSCODE_GOOD;
+    }
 
     UA_PubSubSecurityPolicy *sp = rg->config.securityPolicy;
     UA_CHECK_MEM_ERROR(sp, return UA_STATUSCODE_BADINVALIDARGUMENT,
@@ -741,10 +741,12 @@ verifyAndDecryptNetworkMessage(const UA_Logger *logger, UA_ByteString buffer,
     if(cc && nm->securityHeader.securityTokenId != rg->securityTokenId)
         cc = otherTokenContext(rg, sp, nm->securityHeader.securityTokenId);
 #endif
-    UA_CHECK_MEM_ERROR(cc, return UA_STATUSCODE_BADINVALIDARGUMENT,
-                       logger, UA_LOGCATEGORY_PUBSUB,
-                       "PubSub receive. securityPolicyContext must be initialized "
-                       "when security mode is enabled to sign and/or encrypt");
+    /* No key yet, or none for this token: once per reader, as a mode mismatch (OTee fork) */
+    if(!cc)
+        return securityMismatch(logger, rg, UA_STATUSCODE_BADSECURITYCHECKSFAILED,
+                                "No key for this SecurityTokenId; the frames are dropped "
+                                "until one arrives");
+    rg->securityMismatch = UA_STATUSCODE_GOOD; /* matches again: the next mismatch is news */
 
     /* Validate the signature */
     if(doValidate) {
