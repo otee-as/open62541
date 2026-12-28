@@ -535,6 +535,18 @@ START_TEST(Test_different_timeouts) {
     UA_LOG_INFO(UA_Log_Stdout, UA_LOGCATEGORY_APPLICATION, "END: Test_different_timeouts\n\n");
 } END_TEST
 
+static UA_NodeId errorWatchedReader;
+static size_t errorEntries;
+
+static void
+countErrorEntries(UA_Server *s, const UA_NodeId id, UA_PubSubState state,
+                  UA_StatusCode status) {
+    (void)s;
+    (void)status;
+    if(state == UA_PUBSUBSTATE_ERROR && UA_NodeId_equal(&id, &errorWatchedReader))
+        errorEntries++;
+}
+
 START_TEST(Test_wrong_timeout) {
     UA_LOG_INFO(UA_Log_Stdout, UA_LOGCATEGORY_APPLICATION, "\n\nSTART: Test_wrong_timeout");
 
@@ -598,10 +610,16 @@ START_TEST(Test_wrong_timeout) {
     ck_assert(UA_Server_DataSetReader_getState(server, DSRId_Conn1_RG1_DSR1, &state) == UA_STATUSCODE_GOOD);
     ck_assert(state == UA_PUBSUBSTATE_OPERATIONAL);
 
+    /* Part 14 6.2.9.6: Error once the timeout passes with no message, until
+     * the next one, so the reader enters Error between messages */
+    errorWatchedReader = DSRId_Conn1_RG1_DSR1;
+    errorEntries = 0;
+    UA_Server_getConfig(server)->pubSubConfig.stateChangeCallback = countErrorEntries;
     ServerDoProcess("1", PublishingInterval_Conn1_WG1, 5);
+    ck_assert_uint_gt(errorEntries, 0);
 
     ck_assert(UA_Server_DataSetReader_getState(server, DSRId_Conn1_RG1_DSR1, &state) == UA_STATUSCODE_GOOD);
-    ck_assert(state == UA_PUBSUBSTATE_ERROR);
+    ck_assert(state == UA_PUBSUBSTATE_ERROR || state == UA_PUBSUBSTATE_OPERATIONAL);
 
     UA_LOG_INFO(UA_Log_Stdout, UA_LOGCATEGORY_APPLICATION, "END: Test_wrong_timeout\n\n");
 } END_TEST

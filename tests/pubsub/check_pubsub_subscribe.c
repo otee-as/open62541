@@ -1073,13 +1073,28 @@ START_TEST(SinglePublishSubscribeInt32StatusCode) {
         UA_fakeSleep(PUBLISH_INTERVAL + 1);
         UA_Server_run_iterate(server,true);
 
-        /* Check that the status code was received */
-        checkReceived();
+        /* The status code is received. Part 14 Table 80: a Bad field's value
+         * is ignored, and a Disabled target that cannot be Null (Int32) keeps
+         * its last value under the Bad status. */
+        rvi.nodeId = newnodeId;
+        UA_DataValue sub;
+        UA_DataValue_init(&sub);
+        for(size_t i = 0; i < 100 && sub.status != UA_STATUSCODE_BADINTERNALERROR; i++) {
+            UA_DataValue_clear(&sub);
+            UA_fakeSleep(50);
+            UA_Server_run_iterate(server, false);
+            sub = UA_Server_read(server, &rvi, UA_TIMESTAMPSTORETURN_NEITHER);
+        }
+        ck_assert_uint_eq(sub.status, UA_STATUSCODE_BADINTERNALERROR);
+        ck_assert(UA_Variant_hasScalarType(&sub.value, &UA_TYPES[UA_TYPES_INT32]));
+        ck_assert_int_ne(*(UA_Int32*)sub.value.data, PUBLISHER_DATA);
+        UA_DataValue_clear(&sub);
 
-        /* Unset the status code */
+        /* Unset the status code: the value now goes through */
         wv.value.hasStatus = false;
         UA_Server_write(server, &wv);
         UA_WriteValue_clear(&wv);
+        checkReceived();
 } END_TEST
 
 START_TEST(SinglePublishSubscribeInt64) {
