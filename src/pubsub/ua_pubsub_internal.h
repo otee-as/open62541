@@ -511,6 +511,10 @@ struct UA_ReaderGroup {
     UA_UInt32 securityTokenId;
     UA_UInt32 nonceSequenceNumber; /* To be part of the MessageNonce */
     void *securityPolicyContext;
+    /* The security mode mismatch last logged; Good when none is. A mismatch is
+     * logged once per reader until a frame matches again, not per frame (OTee
+     * fork) */
+    UA_StatusCode securityMismatch;
 #ifdef UA_ENABLE_PUBSUB_SKS
     UA_PubSubKeyStorage *keyStorage;
     /* A frame names its key by SecurityTokenId (Part 14 5.4.5.4), so around a
