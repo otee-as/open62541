@@ -1932,6 +1932,34 @@ copyAttributeIntoNode(UA_Server *server, UA_Session *session,
     return UA_STATUSCODE_GOOD;
 }
 
+#ifdef UA_ENABLE_AUDITING
+/* 6.4.25 lets OldValue be null where the Server does not hold the value. A
+ * Value behind a callback is the application's: reading it to fill an Event
+ * would run that callback, with its effects, on every Write. */
+static UA_Boolean
+oldValueHeld(UA_Server *server, const UA_WriteValue *wv) {
+    if(wv->attributeId != UA_ATTRIBUTEID_VALUE)
+        return true;
+    const UA_Node *node =
+        UA_NODESTORE_GET_SELECTIVE(server, &wv->nodeId, UA_NODEATTRIBUTESMASK_VALUE,
+                                   UA_REFERENCETYPESET_NONE, UA_BROWSEDIRECTION_INVALID);
+    if(!node)
+        return false;
+    UA_Boolean held = false;
+    if(node->head.nodeClass == UA_NODECLASS_VARIABLE) {
+        const UA_VariableNode *vn = &node->variableNode;
+        if(vn->valueSourceType == UA_VALUESOURCETYPE_INTERNAL)
+            held = (vn->valueSource.internal.notifications.onRead == NULL);
+        else if(vn->valueSourceType == UA_VALUESOURCETYPE_EXTERNAL)
+            held = (vn->valueSource.external.notifications.onRead == NULL);
+    } else if(node->head.nodeClass == UA_NODECLASS_VARIABLETYPE) {
+        held = (node->variableTypeNode.valueSourceType == UA_VALUESOURCETYPE_INTERNAL);
+    }
+    UA_NODESTORE_RELEASE(server, node);
+    return held;
+}
+#endif
+
 UA_Boolean
 Operation_Write(UA_Server *server, UA_Session *session,
                 const UA_WriteValue *wv, UA_StatusCode *result) {
@@ -1940,7 +1968,7 @@ Operation_Write(UA_Server *server, UA_Session *session,
     /* 6.4.25: OldValue is the attribute before the Write */
     UA_DataValue oldValue;
     UA_DataValue_init(&oldValue);
-    if(session != &server->adminSession) {
+    if(session != &server->adminSession && oldValueHeld(server, wv)) {
         UA_ReadValueId rvi;
         UA_ReadValueId_init(&rvi);
         rvi.nodeId = wv->nodeId;
