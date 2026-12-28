@@ -750,63 +750,55 @@ UA_ReaderGroup_checkReplay(UA_ReaderGroup *readerGroup,
     return UA_STATUSCODE_GOOD;
 }
 
+/* A frame whose security does not match the ReaderGroup's mode. Logged once
+ * per reader until a frame matches again; the reader's counters count the
+ * rest (OTee fork) */
 static UA_StatusCode
-needsDecryption(const UA_Logger *logger,
-                const UA_NetworkMessage *networkMessage,
-                const UA_MessageSecurityMode securityMode,
-                UA_Boolean *doDecrypt) {
-    UA_StatusCode retval = UA_STATUSCODE_GOOD;
-    UA_Boolean requiresEncryption = securityMode > UA_MESSAGESECURITYMODE_SIGN;
-    UA_Boolean isEncrypted = networkMessage->securityHeader.networkMessageEncrypted;
-
-    if(isEncrypted && requiresEncryption) {
-        *doDecrypt = true;
-    } else if(!isEncrypted && !requiresEncryption) {
-        *doDecrypt = false;
-    } else {
-        if(isEncrypted) {
-            UA_LOG_ERROR(logger, UA_LOGCATEGORY_SECURITYPOLICY,
-                         "PubSub receive. "
-                         "Message is encrypted but ReaderGroup does not expect encryption");
-            retval = UA_STATUSCODE_BADSECURITYMODEINSUFFICIENT;
-        } else {
-            UA_LOG_ERROR(logger, UA_LOGCATEGORY_SECURITYPOLICY,
-                         "PubSub receive. "
-                         "Message is not encrypted but ReaderGroup requires encryption");
-            retval = UA_STATUSCODE_BADSECURITYMODEREJECTED;
-        }
-    }
-    return retval;
+securityMismatch(const UA_Logger *logger, UA_ReaderGroup *rg,
+                 UA_StatusCode code, const char *what) {
+    if(rg->securityMismatch != code)
+        UA_LOG_ERROR(logger, UA_LOGCATEGORY_SECURITYPOLICY,
+                     "PubSub receive. %s", what);
+    rg->securityMismatch = code;
+    return code;
 }
 
 static UA_StatusCode
-needsValidation(const UA_Logger *logger,
+needsDecryption(const UA_Logger *logger, UA_ReaderGroup *rg,
+                const UA_NetworkMessage *networkMessage,
+                const UA_MessageSecurityMode securityMode,
+                UA_Boolean *doDecrypt) {
+    UA_Boolean requiresEncryption = securityMode > UA_MESSAGESECURITYMODE_SIGN;
+    UA_Boolean isEncrypted = networkMessage->securityHeader.networkMessageEncrypted;
+
+    if(isEncrypted == requiresEncryption) {
+        *doDecrypt = isEncrypted;
+        return UA_STATUSCODE_GOOD;
+    }
+    if(isEncrypted)
+        return securityMismatch(logger, rg, UA_STATUSCODE_BADSECURITYMODEINSUFFICIENT,
+                                "Message is encrypted but ReaderGroup does not expect encryption");
+    return securityMismatch(logger, rg, UA_STATUSCODE_BADSECURITYMODEREJECTED,
+                            "Message is not encrypted but ReaderGroup requires encryption");
+}
+
+static UA_StatusCode
+needsValidation(const UA_Logger *logger, UA_ReaderGroup *rg,
                 const UA_NetworkMessage *networkMessage,
                 const UA_MessageSecurityMode securityMode,
                 UA_Boolean *doValidate) {
-    UA_StatusCode retval = UA_STATUSCODE_GOOD;
     UA_Boolean isSigned = networkMessage->securityHeader.networkMessageSigned;
     UA_Boolean requiresSignature = securityMode > UA_MESSAGESECURITYMODE_NONE;
 
-    if(isSigned &&
-       requiresSignature) {
-        *doValidate = true;
-    } else if(!isSigned && !requiresSignature) {
-        *doValidate = false;
-    } else {
-        if(isSigned) {
-            UA_LOG_ERROR(logger, UA_LOGCATEGORY_SECURITYPOLICY,
-                         "PubSub receive. "
-                         "Message is signed but ReaderGroup does not expect signatures");
-            retval = UA_STATUSCODE_BADSECURITYMODEINSUFFICIENT;
-        } else {
-            UA_LOG_ERROR(logger, UA_LOGCATEGORY_SECURITYPOLICY,
-                         "PubSub receive. "
-                         "Message is not signed but ReaderGroup requires signature");
-            retval = UA_STATUSCODE_BADSECURITYMODEREJECTED;
-        }
+    if(isSigned == requiresSignature) {
+        *doValidate = isSigned;
+        return UA_STATUSCODE_GOOD;
     }
-    return retval;
+    if(isSigned)
+        return securityMismatch(logger, rg, UA_STATUSCODE_BADSECURITYMODEINSUFFICIENT,
+                                "Message is signed but ReaderGroup does not expect signatures");
+    return securityMismatch(logger, rg, UA_STATUSCODE_BADSECURITYMODEREJECTED,
+                            "Message is not signed but ReaderGroup requires signature");
 }
 
 #ifdef UA_ENABLE_PUBSUB_SKS
@@ -841,13 +833,14 @@ verifyAndDecryptNetworkMessage(const UA_Logger *logger, UA_ByteString buffer,
     UA_Boolean doValidate = false;
     UA_Boolean doDecrypt = false;
 
-    UA_StatusCode rv = needsValidation(logger, nm, securityMode, &doValidate);
-    UA_CHECK_STATUS_WARN(rv, return rv, logger, UA_LOGCATEGORY_SECURITYPOLICY,
-                         "PubSub receive. Validation security mode error");
-
-    rv = needsDecryption(logger, nm, securityMode, &doDecrypt);
-    UA_CHECK_STATUS_WARN(rv, return rv, logger, UA_LOGCATEGORY_SECURITYPOLICY,
-                         "PubSub receive. Decryption security mode error");
+    /* Each mismatch is logged once by its check, not again per frame here */
+    UA_StatusCode rv = needsValidation(logger, rg, nm, securityMode, &doValidate);
+    if(rv != UA_STATUSCODE_GOOD)
+        return rv;
+    rv = needsDecryption(logger, rg, nm, securityMode, &doDecrypt);
+    if(rv != UA_STATUSCODE_GOOD)
+        return rv;
+    rg->securityMismatch = UA_STATUSCODE_GOOD; /* matches again: the next mismatch is news */
 
     if(!doValidate && !doDecrypt)
         return UA_STATUSCODE_GOOD;
