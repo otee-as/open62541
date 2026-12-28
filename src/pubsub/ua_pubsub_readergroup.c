@@ -1315,6 +1315,30 @@ UA_Server_setReaderGroupEncryptionKeys(UA_Server *server,
 }
 
 UA_StatusCode
+UA_Server_clearReaderGroupEncryptionKeys(UA_Server *server, const UA_NodeId readerGroup) {
+    if(!server)
+        return UA_STATUSCODE_BADINVALIDARGUMENT;
+    lockServer(server);
+    UA_PubSubManager *psm = getPSM(server);
+    UA_ReaderGroup *rg = UA_ReaderGroup_find(psm, readerGroup);
+    UA_StatusCode res = UA_STATUSCODE_BADNOTFOUND;
+    if(rg) {
+#ifdef UA_ENABLE_PUBSUB_SKS
+        dropOtherTokenContext(rg);
+#endif
+        if(rg->config.securityPolicy && rg->securityPolicyContext)
+            rg->config.securityPolicy->deleteGroupContext(rg->config.securityPolicy,
+                                                         rg->securityPolicyContext);
+        rg->securityPolicyContext = NULL;
+        rg->securityTokenId = 0;
+        rg->hasReceived = false; /* PreOperational until a message decrypts again */
+        res = UA_ReaderGroup_setPubSubState(psm, rg, rg->head.state);
+    }
+    unlockServer(server);
+    return res;
+}
+
+UA_StatusCode
 UA_Server_updateReaderGroupConfig(UA_Server *server, const UA_NodeId rgId,
                                   const UA_ReaderGroupConfig *config) {
     if(!server || !config)

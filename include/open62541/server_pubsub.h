@@ -656,6 +656,12 @@ UA_Server_setWriterGroupEncryptionKeys(UA_Server *server, const UA_NodeId wgId,
                                        const UA_ByteString encryptingKey,
                                        const UA_ByteString keyNonce);
 
+/* Forget the group key: the WriterGroup waits in PreOperational until the
+ * next UA_Server_setWriterGroupEncryptionKeys, as before its first key
+ * ([OPCUA-P14] §6.2.12.2, Table 89) (OTee fork) */
+UA_StatusCode UA_EXPORT UA_THREADSAFE
+UA_Server_clearWriterGroupEncryptionKeys(UA_Server *server, const UA_NodeId wgId);
+
 /* Legacy API */
 #define UA_Server_setWriterGroupOperational(server, wgId) \
     UA_Server_enableWriterGroup(server, wgId)
@@ -946,6 +952,11 @@ UA_Server_setReaderGroupEncryptionKeys(UA_Server *server,
                                        const UA_ByteString signingKey,
                                        const UA_ByteString encryptingKey,
                                        const UA_ByteString keyNonce);
+
+/* Forget the group key: no message is decrypted until the next
+ * UA_Server_setReaderGroupEncryptionKeys (OTee fork) */
+UA_EXPORT UA_StatusCode UA_THREADSAFE
+UA_Server_clearReaderGroupEncryptionKeys(UA_Server *server, const UA_NodeId rgId);
 
 #ifdef UA_ENABLE_PUBSUB_FILE_CONFIG
 

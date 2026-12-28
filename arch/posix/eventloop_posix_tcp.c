@@ -518,22 +518,20 @@ TCP_registerListenSocket(UA_POSIXConnectionManager *pcm, struct addrinfo *ai,
         return UA_STATUSCODE_BADINTERNALERROR;
     }
 
-    /* Translate INADDR_ANY to IPv4/IPv6 address */
+    /* Translate INADDR_ANY to IPv4/IPv6 address. Numeric only: the string is
+     * for the log, and a reverse lookup waits on DNS and, in a static binary,
+     * loads the host's own NSS modules (OTee fork) */
     UA_RESET_ERRNO;
     char addrstr[UA_MAXHOSTNAME_LENGTH];
     int get_res = UA_getnameinfo(ai->ai_addr, ai->ai_addrlen,
-                                 addrstr, sizeof(addrstr), NULL, 0, 0);
-    if(get_res != 0) {
-        get_res = UA_getnameinfo(ai->ai_addr, ai->ai_addrlen,
                                  addrstr, sizeof(addrstr),
                                  NULL, 0, NI_NUMERICHOST);
-        if(get_res != 0) {
-            addrstr[0] = 0;
-            UA_LOG_SOCKET_ERRNO_WRAP(
-                UA_LOG_WARNING(el->eventLoop.logger, UA_LOGCATEGORY_NETWORK,
-                               "TCP\t| getnameinfo(...) could not resolve the "
-                               "hostname (%s)", errno_str));
-        }
+    if(get_res != 0) {
+        addrstr[0] = 0;
+        UA_LOG_SOCKET_ERRNO_WRAP(
+            UA_LOG_WARNING(el->eventLoop.logger, UA_LOGCATEGORY_NETWORK,
+                           "TCP\t| getnameinfo(...) could not resolve the "
+                           "hostname (%s)", errno_str));
     }
 
     /* Create the server socket */
