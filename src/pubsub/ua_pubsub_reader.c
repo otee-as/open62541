@@ -528,17 +528,13 @@ UA_DataSetReader_setPubSubState(UA_PubSubManager *psm, UA_DataSetReader *dsr,
         break;
     }
 
-    /* OTee: the MessageReceiveTimeout runs whenever the reader expects
-     * messages, from the moment it is enabled.
+    /* OTee: the MessageReceiveTimeout runs while the reader is Operational.
      *
-     * Part 14 §6.2.9.6 makes MessageReceiveTimeout the longest acceptable gap
-     * before the reader goes to Error. Upstream arms the timer only in
-     * UA_DataSetReader_process(), so the gap before the first message is never
-     * timed: a reader enabled for a Publisher that never sends stays
-     * PreOperational -- or Operational, when it adopts the state of a
-     * ReaderGroup that has received before -- for ever. A Subscriber
-     * commissioned by a Controller that then dies reports a healthy connection
-     * over a dead one. */
+     * Part 14 §6.2.9.6: "The time starts when the state of the DataSetReader
+     * changes to Operational." A PreOperational reader has heard nothing yet;
+     * its timer is started by the first message, in
+     * UA_DataSetReader_process(). Upstream arms the timer only there, so a
+     * reader that adopts Operational from its ReaderGroup was never timed. */
     UA_EventLoop *el = psm->sc.server->config.eventLoop;
     const UA_Boolean expecting =
         (dsr->head.state == UA_PUBSUBSTATE_OPERATIONAL ||
@@ -547,7 +543,8 @@ UA_DataSetReader_setPubSubState(UA_PubSubManager *psm, UA_DataSetReader *dsr,
         el->removeTimer(el, dsr->msgRcvTimeoutTimerId);
         dsr->msgRcvTimeoutTimerId = 0;
     }
-    if(expecting && dsr->config.messageReceiveTimeout > 0.0 &&
+    if(dsr->head.state == UA_PUBSUBSTATE_OPERATIONAL &&
+       dsr->config.messageReceiveTimeout > 0.0 &&
        dsr->msgRcvTimeoutTimerId == 0) {
         el->addTimer(el, (UA_Callback)UA_DataSetReader_handleMessageReceiveTimeout,
                      psm, dsr, dsr->config.messageReceiveTimeout, NULL,
